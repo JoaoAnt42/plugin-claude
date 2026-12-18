@@ -24,6 +24,11 @@ const emissions: Emission[] = [
   { sessionId: "s", update: body, aoe: { lease: { id: "l", kind: "busy", op: "acquire", ttl_ms: 5000 } } },
   { sessionId: "s", update: body, aoe: { lease: { id: "l", kind: "task", op: "renew", ttl_ms: 1 } } },
   { sessionId: "s", update: body, aoe: { lease: { id: "l", kind: "compaction", op: "release" } } },
+  { sessionId: "s", update: body, aoe: { background_task: { id: "b", state: "started", ttl_ms: 5000 } } },
+  { sessionId: "s", update: body, aoe: { background_task: { id: "b", state: "ended", status: "failed", exit_code: 2 } } },
+  { sessionId: "s", update: body, aoe: { workflow_run: { id: "w", state: "started", ttl_ms: 5000, progress: { label: "l", completed: 1, total: 2 } } } },
+  { sessionId: "s", update: body, aoe: { wakeup: { at: "2026-12-17T10:00:00Z", reason: null } } },
+  { sessionId: "s", update: body, aoe: { monitor: { description: "d" } } },
 ];
 
 function aoeOf(frame: Buffer): Record<string, unknown> {
@@ -35,7 +40,7 @@ describe("schema conformance", () => {
     emissions.forEach((e, i) => {
       const aoe = aoeOf(buildFrame(e, `k:${i}`, 3));
       expect(envelope(aoe), JSON.stringify(envelope.errors)).toBe(true);
-      expect(aoe).toMatchObject({ v: 1, key: `k:${i}`, after_adapter_sequence: 3 });
+      expect(aoe).toMatchObject({ v: 3, key: `k:${i}`, after_adapter_sequence: 3 });
       const lease = aoe.lease as { op?: string } | undefined;
       if (lease) {
         // The schema leaves `op` optional but the contract requires it.
@@ -54,7 +59,7 @@ describe("schema conformance", () => {
     const line = Buffer.from('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n');
     const out = JSON.parse(injectHello(line, "my-plugin").toString("utf8"));
     expect(hello(out.result._meta.aoe.proxy), JSON.stringify(hello.errors)).toBe(true);
-    expect(hello({ plugin_id: " ", protocol_version: 1, primitive_schema_version: 1 })).toBe(false);
+    expect(hello({ plugin_id: " ", protocol_version: 1, primitive_schema_version: 3 })).toBe(false);
   });
 
   it("rejects what the contract forbids", () => {
@@ -66,6 +71,19 @@ describe("schema conformance", () => {
     expect(bad({ lease: { id: "l", kind: "busy", op: "renew", ttl_ms: 3_600_001 } })).toThrow(/ttl/);
     expect(bad({ lease: { id: "l", kind: "busy", op: "release", ttl_ms: 5 } })).toThrow(/ttl/);
     expect(bad({ lease: { id: "", kind: "busy", op: "release" } })).toThrow(/id/);
+    expect(bad({ ephemeral: true, background_task: { id: "b", state: "started" } })).toThrow(/ephemeral/);
+    expect(bad({ ephemeral: true, workflow_run: { id: "w", state: "started" } })).toThrow(/ephemeral/);
+    expect(bad({ ephemeral: true, wakeup: { at: "2026-12-17T10:00:00Z" } })).toThrow(/ephemeral/);
+    expect(bad({ ephemeral: true, monitor: {} })).toThrow(/ephemeral/);
+    expect(bad({ background_task: { id: "b", state: "ended", ttl_ms: 5 } })).toThrow(/ttl_ms/);
+    expect(bad({ background_task: { id: " ", state: "ended" } })).toThrow(/blank/);
+    expect(bad({ workflow_run: { id: " ", state: "started", ttl_ms: 5 } })).toThrow(/blank/);
+    expect(bad({ background_task: { id: "b", state: "started" } })).toThrow(/ttl/);
+    expect(bad({ workflow_run: { id: "w", state: "started" } })).toThrow(/ttl/);
+    expect(bad({ workflow_run: { id: "w", state: "started", ttl_ms: 3_600_001 } })).toThrow(/ttl/);
+    expect(bad({ background_task: { id: "b", state: "bogus", ttl_ms: 5 } })).toThrow(/state must be/);
+    expect(bad({ workflow_run: { id: "w", state: "end", ttl_ms: 5 } })).toThrow(/state must be/);
+    expect(bad({ background_task: { id: "b", ttl_ms: 5 } })).toThrow(/state must be/);
     expect(() => validateEmission({ sessionId: "", update: body, aoe: {} })).toThrow(/sessionId/);
   });
 });

@@ -2,10 +2,10 @@
 
 import { randomBytes } from "node:crypto";
 import { splitDelimiter } from "./lines.js";
-import type { Emission, LeaseOp } from "./types.js";
+import type { AoePrimitives, Emission, LeaseOp } from "./types.js";
 
 export const PROTOCOL_VERSION = 1;
-export const PRIMITIVE_SCHEMA_VERSION = 1;
+export const PRIMITIVE_SCHEMA_VERSION = 3;
 export const LEASE_TTL_MIN_MS = 1;
 export const LEASE_TTL_MAX_MS = 3_600_000;
 
@@ -44,9 +44,41 @@ export function validateLease(lease: LeaseOp): void {
   validateTtl(lease.ttl_ms);
 }
 
-export function validateTtl(ttl: unknown): asserts ttl is number {
+export function validateTtl(ttl: unknown, label = "lease"): asserts ttl is number {
   if (!Number.isInteger(ttl) || (ttl as number) < LEASE_TTL_MIN_MS || (ttl as number) > LEASE_TTL_MAX_MS) {
-    throw new Error(`lease ttl_ms must be an integer in ${LEASE_TTL_MIN_MS}..${LEASE_TTL_MAX_MS}`);
+    throw new Error(`${label} ttl_ms must be an integer in ${LEASE_TTL_MIN_MS}..${LEASE_TTL_MAX_MS}`);
+  }
+}
+
+const LIFECYCLE_PRIMITIVES = ["background_task", "workflow_run", "wakeup", "monitor"] as const;
+
+/** The schema documents these rules but cannot express them. */
+function validateLifecycle(aoe: AoePrimitives): void {
+  const present = LIFECYCLE_PRIMITIVES.filter((name) => aoe[name] != null);
+  if (aoe.ephemeral === true && present.length > 0) {
+    throw new Error(`${present.join(", ")} must not be set with ephemeral: true`);
+  }
+  for (const [name, run] of [
+    ["background_task", aoe.background_task],
+    ["workflow_run", aoe.workflow_run],
+  ] as const) {
+    if (!run) {
+      continue;
+    }
+    const id = run.id;
+    if (typeof id !== "string" || id.trim() === "") {
+      throw new Error(`${name}: id must not be blank`);
+    }
+    if (run.state !== "started" && run.state !== "ended") {
+      throw new Error(`${name} ${id}: state must be "started" or "ended"`);
+    }
+    if (run.state === "ended") {
+      if (run.ttl_ms != null) {
+        throw new Error(`${name} ${id}: an ended run must omit ttl_ms`);
+      }
+    } else {
+      validateTtl(run.ttl_ms, `${name} ${id}:`);
+    }
   }
 }
 
@@ -69,6 +101,7 @@ export function validateEmission(emission: Emission): void {
   if (emission.aoe.lease) {
     validateLease(emission.aoe.lease);
   }
+  validateLifecycle(emission.aoe);
 }
 
 /** Builds one framed `session/update` line for an emission. */

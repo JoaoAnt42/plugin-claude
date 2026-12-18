@@ -1,0 +1,167 @@
+// claude-proxy end to end: spawns the built entrypoint (run `npm run build` first).
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const PROXY = fileURLToPath(new URL("../.aoe-build/dist/proxy.js", import.meta.url));
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const LAUNCHER = join(ROOT, ".aoe-build/node/bin/claude-proxy");
+const SHIM = fileURLToPath(new URL("./fixtures/shim.mjs", import.meta.url));
+const PROBE = fileURLToPath(new URL("./fixtures/probe.mjs", import.meta.url));
+const ACP_ADAPTER = fileURLToPath(new URL("./proxy-sdk/fixtures/adapter.mjs", import.meta.url));
+
+interface Result {
+  code: number | null;
+  stdout: Buffer;
+}
+
+interface RunOptions {
+  env?: NodeJS.ProcessEnv;
+  /** Child fd number to the parent fd that backs it. */
+  fds?: Record<number, number>;
+  /** Lines written to stdin; stdin ends once a response with this id arrives (or at once without one). */
+  input?: string[];
+  endOnId?: number;
+}
+
+function run(command: string, args: string[], opts: RunOptions = {}): Promise<Result> {
+  const stdio: Array<"pipe" | "inherit" | "ignore" | number> = ["pipe", "pipe", "inherit"];
+  for (const [childFd, parentFd] of Object.entries(opts.fds ?? {})) {
+    while (stdio.length < Number(childFd)) {
+      stdio.push("ignore");
+    }
+    stdio[Number(childFd)] = parentFd;
+  }
+  const child = spawn(command, args, { stdio, env: opts.env ?? process.env });
+  const chunks: Buffer[] = [];
+  let seen = "";
+  const endOnId = opts.endOnId;
+  child.stdout!.on("data", (chunk: Buffer) => {
+    chunks.push(chunk);
+    if (endOnId === undefined) {
+      return;
+    }
+    seen += chunk.toString("utf8");
+    const lines = seen.split("\n");
+    seen = lines.pop() ?? "";
+    if (lines.some((l) => (JSON.parse(l) as { id?: number }).id === endOnId)) {
+      child.stdin!.end();
+    }
+  });
+  for (const line of opts.input ?? []) {
+    child.stdin!.write(line + "\n");
+  }
+  if (endOnId === undefined) {
+    child.stdin!.end();
+  }
+  return new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, stdout: Buffer.concat(chunks) }));
+  });
+}
+
+const lines = (buf: Buffer): string[] =>
+  buf
+    .toString("utf8")
+    .split("\n")
+    .filter((l) => l !== "");
+
+let dir = "";
+
+beforeAll(() => {
+  if (!existsSync(PROXY)) {
+    throw new Error("missing .aoe-build/dist/proxy.js: run `npm run build` first");
+  }
+  execFileSync(process.execPath, ["scripts/write-aoe-wrapper.mjs"], { cwd: ROOT, stdio: "ignore" });
+  dir = mkdtempSync(join(tmpdir(), "claude-proxy-"));
+});
+
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } };
+
+describe("claude-proxy", () => {
+  it("adds the plugin hello to the initialize result", async () => {
+    const out = await run(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "acp"], {
+      input: [JSON.stringify(initialize)],
+    });
+    const first = JSON.parse(lines(out.stdout)[0]);
+    expect(first.result._meta.aoe.proxy).toEqual({
+      plugin_id: "agent-of-empires.claude",
+      protocol_version: 1,
+      primitive_schema_version: 3,
+    });
+  });
+
+  it("relays a real ACP agent with identical lines, apart from the hello", async () => {
+    const input = [
+      JSON.stringify(initialize),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "session/prompt",
+        params: { sessionId: "pre-seeded", prompt: [{ type: "text", text: "hello" }] },
+      }),
+    ];
+    // A pre-seeded session skips session/new, whose id is random.
+    const env = { ...process.env, SHIM_PRESEED_SESSION_ID: "pre-seeded" };
+    const direct = await run(process.execPath, [SHIM], { env, input, endOnId: 2 });
+    const proxied = await run(process.execPath, [PROXY, process.execPath, SHIM], { env, input, endOnId: 2 });
+
+    const want = lines(direct.stdout);
+    const got = lines(proxied.stdout);
+    expect(want.length).toBeGreaterThan(2);
+    expect(got).toHaveLength(want.length);
+
+    const init = JSON.parse(got[0]);
+    expect(init.result._meta.aoe.proxy.plugin_id).toBe("agent-of-empires.claude");
+    delete init.result._meta.aoe.proxy;
+    if (Object.keys(init.result._meta.aoe).length === 0) {
+      delete init.result._meta.aoe;
+    }
+    if (Object.keys(init.result._meta).length === 0) {
+      delete init.result._meta;
+    }
+    expect(JSON.stringify(init)).toBe(JSON.stringify(JSON.parse(want[0])));
+    expect(got.slice(1)).toEqual(want.slice(1));
+    expect(proxied.code).toBe(direct.code);
+  });
+
+  it("passes fd 9 to the adapter at the same number when the argv names /dev/fd/9", async () => {
+    const file = join(dir, "fd9.env");
+    writeFileSync(file, "SANDBOX_VAR=1\n");
+    const fd = openSync(file, "r");
+    try {
+      // The launcher (not `node proxy.js`) is the real entry, and `--` keeps the probe's own
+      // node from reading the env file as a node option.
+      const out = await run(LAUNCHER, [process.execPath, "--", PROBE, "--env-file", "/dev/fd/9"], {
+        fds: { 9: fd },
+      });
+      expect(JSON.parse(lines(out.stdout)[0]).fd9).toBe("SANDBOX_VAR=1\n");
+    } finally {
+      closeSync(fd);
+    }
+  });
+
+  it("strips AOE_PROXY_LAUNCH_CONFIG from the adapter env", async () => {
+    const env = { ...process.env, AOE_PROXY_LAUNCH_CONFIG: "/tmp/launch.json" };
+    const out = await run(LAUNCHER, [process.execPath, "--", PROBE, "--flag", "value"], { env });
+    const probe = JSON.parse(lines(out.stdout)[0]);
+    expect(probe.launchConfig).toBeNull();
+    expect(probe.args).toEqual(["--flag", "value"]);
+  });
+
+  it("fails with a usage error without an adapter command", async () => {
+    const out = await run(LAUNCHER, []);
+    expect(out.code).toBe(2);
+  });
+
+  it("generates a launcher that execs node with -- before the proxy entrypoint", () => {
+    expect(readFileSync(LAUNCHER, "utf8")).toMatch(/^#!\/bin\/sh\nexec '(?:[^']|'\\'')+' -- '(?:[^']|'\\'')+\/dist\/proxy\.js' "\$@"\n$/);
+  });
+});

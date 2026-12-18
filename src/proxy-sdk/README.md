@@ -1,6 +1,6 @@
 # ACP proxy SDK
 
-An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte. It only does three things: add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v1.schema.json`) is pinned to core commit 08a743b86.
+An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte. It only does three things: add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit beca877475b1bc26eb7e474aa1d761ac3a4ee768).
 
 ```ts
 import { createProxy } from "./proxy-sdk/index.js";
@@ -37,6 +37,20 @@ process.exitCode = await done; // the adapter's exit status, after output is flu
 - `SIGINT`, `SIGTERM` and `SIGHUP` are forwarded to the adapter once, then SIGKILL after `killGraceMs` (default 5000). Client EOF ends the adapter's stdin.
 - `run()` resolves with the adapter's exit status after all output is flushed to the worker. `killGraceMs` bounds both the SIGKILL escalation and the shutdown flush: once the adapter has exited, the worker has `killGraceMs` to drain what is queued. If it stalls longer, the queued output is dropped, the adapter's pipes are destroyed and `run()` rejects with an "output abandoned after killGraceMs" error instead of resolving. A forced pipe close at the deadline (the adapter exited but its stdout stayed open, for example because a subprocess inherited it) also counts as abandoned output and makes `run()` reject.
 - A trailing line without a delimiter is forwarded untouched and nothing is emitted after it.
+
+## passFds
+
+`passFds` (option) lists file descriptors forwarded to the adapter child. Each entry is an open parent fd handed to the child at the same number (the child's `stdio[fd]` is `fd`, gaps are ignored). Entries below 3 are rejected. The claude entrypoint forwards fd 9 only when argv has `--env-file /dev/fd/9`.
+
+## Lifecycle rules
+
+The schema cannot express these, so `emit` rejects them:
+
+- `background_task`, `workflow_run`, `wakeup` and `monitor` must not be set with `ephemeral: true`.
+- `id` must not be blank.
+- `state` must be `started` or `ended`.
+- `started` needs `ttl_ms`, an integer in 1..3600000.
+- `ended` must omit `ttl_ms`.
 
 ## Trace
 
