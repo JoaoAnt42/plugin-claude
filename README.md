@@ -5,8 +5,9 @@ Claude Code integration plugin for Agent of Empires
 An [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
 plugin. It declares a runtime worker that speaks JSON-RPC 2.0 over
 newline-delimited JSON on stdio. The worker is a no-op for now: it answers every
-request with `-32601`. It also takes over the bundled `claude` ACP agent behind a
-proxy, `claude-proxy` (see below).
+request with `-32601`. It claims the bundled `claude` terminal tool, declaring its
+launch, hooks and trust data in the manifest, and takes over the bundled `claude`
+ACP agent behind a proxy, `claude-proxy` (see below).
 
 ## Install into Agent of Empires
 
@@ -46,15 +47,31 @@ schema 3).
   npm `bin` entry runs `proxy.js` directly and is not safe for sandboxed launches
   on macOS.
 - Measured p95 latency and RSS: not yet measured.
-- Costs of declaring a proxy (core `docs/plugin-api.md`, v1.29.0): an agent row
+- Costs of declaring a proxy (core `docs/plugin-api.md`, v1.30.0): an agent row
   that declares a proxy is not probed, so its model and mode catalog stays empty
   until a real session runs; the bundled disk import of Claude conversations is
   not offered; and `aoe session import --structured` refuses it.
 
+## Terminal tool claim
+
+The manifest claims the bundled `claude` terminal tool and declares its launch, reply
+fallback, hooks and trust data.
+
+- Interim cost of claiming the terminal tool: new claude sessions get no
+  `--resume`/`--session-id` and no conversation id capture (the plugin cannot declare
+  them at API 52; tracked in #3 and core #5313/#5314), and no sandbox mounts (tracked
+  in #4). While the plugin claims the tool, every sandboxed claude launch gets a staged
+  config directory at `/root/.claude` that holds only the AoE hooks and the trust record;
+  the host `~/.claude` files (credentials, settings, transcripts) are not copied. Existing
+  sandboxed sessions with a bundled resume binding also cannot resume (needs core and #4).
+  Hook installation also becomes strict under a plugin declaration: a malformed
+  `~/.claude/settings.json` now fails the hook install instead of being read as empty (the
+  bundled fallback is non-strict). Do not feature or release the plugin before #3 and #4 land.
+
 ## Layout
 
 ```
-aoe-plugin.toml        the manifest (runtime worker, claude ACP takeover)
+aoe-plugin.toml        the manifest (runtime worker, claude tool launch/hooks/trust, ACP takeover)
 package.json           build + dev tooling (tsc, eslint, vitest)
 tsconfig.json
 src/
