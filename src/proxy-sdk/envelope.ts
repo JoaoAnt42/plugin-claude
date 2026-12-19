@@ -50,6 +50,16 @@ export function validateTtl(ttl: unknown, label = "lease"): asserts ttl is numbe
   }
 }
 
+/**
+ * No stricter than core's `Timestamp::parse_rfc3339` (aoe-daemon-client/src/time.rs): any
+ * offset, `Z` or `z`, a colon-less offset such as `+0130`, a signed year of any digit
+ * count (core parses it with `i32::from_str`), any single character between date and
+ * time (the `time` crate's Rfc3339 parser skips it without checking), and any number of
+ * fraction digits (the `time` crate ignores those past the ninth). Impossible dates are
+ * left to core.
+ */
+const WAKEUP_AT = /^(?:[+-]\d+|\d{4})-\d{2}-\d{2}[\s\S]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:?\d{2})$/;
+
 const LIFECYCLE_PRIMITIVES = ["background_task", "workflow_run", "wakeup", "monitor"] as const;
 
 /** The schema documents these rules but cannot express them. */
@@ -78,6 +88,12 @@ function validateLifecycle(aoe: AoePrimitives): void {
       }
     } else {
       validateTtl(run.ttl_ms, `${name} ${id}:`);
+    }
+  }
+  if (aoe.wakeup != null) {
+    const at: unknown = aoe.wakeup.at;
+    if (typeof at !== "string" || !WAKEUP_AT.test(at)) {
+      throw new Error(`wakeup: at must be an RFC 3339 timestamp with an offset, got ${JSON.stringify(at)}`);
     }
   }
 }
@@ -122,13 +138,87 @@ export function buildFrame(emission: Emission, key: string, anchor: number): Buf
   return Buffer.from(JSON.stringify(frame) + "\n");
 }
 
-/** True when an agent frame carries `after_adapter_sequence`, so it takes no adapter number. */
-export function isAnchored(frame: Record<string, unknown>): boolean {
-  const params = frame.params;
-  const update = isObject(params) ? params.update : undefined;
+/** The update of session/update params, read like core: `params.update`, else positional `params[1]`. */
+export function sessionUpdateOf(params: unknown): unknown {
+  if (Array.isArray(params)) {
+    return params[1];
+  }
+  return isObject(params) ? params.update : undefined;
+}
+
+const RAW_VALUE_PREFIX = "$serde_json::private::";
+
+/**
+ * True when any object anywhere in the frame (including inside arrays and the `method` field) has a key
+ * serde_json treats as a raw value wrapper. Core's parser replaces such an object with the content of its
+ * string value, which `JSON.parse` leaves in place, so the two would read different frames. The walk is
+ * iterative so deep nesting cannot overflow the stack.
+ */
+export function hasRawValueKey(value: unknown): boolean {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        stack.push(item);
+      }
+    } else if (isObject(node)) {
+      for (const key of Object.keys(node)) {
+        if (key.startsWith(RAW_VALUE_PREFIX)) {
+          return true;
+        }
+        stack.push(node[key]);
+      }
+    }
+  }
+  return false;
+}
+
+/** Deletes `_meta.aoe` from a session/update object's update, and `_meta` when that empties it. */
+function stripItem(item: unknown): boolean {
+  const update = isObject(item) ? sessionUpdateOf(item.params) : undefined;
   const meta = isObject(update) ? update._meta : undefined;
-  const aoe = isObject(meta) ? meta.aoe : undefined;
-  return isObject(aoe) && aoe.after_adapter_sequence != null;
+  if (!isObject(update) || !isObject(meta) || !("aoe" in meta)) {
+    return false;
+  }
+  delete meta.aoe;
+  if (Object.keys(meta).length === 0) {
+    delete update._meta;
+  }
+  return true;
+}
+
+const isUpdate = (item: unknown): boolean => isObject(item) && item.method === "session/update";
+
+export function parseBody(line: Buffer): { value: unknown; delimiter: Buffer } | null {
+  const { body, delimiter } = splitDelimiter(line);
+  try {
+    return { value: JSON.parse(body.toString("utf8")), delimiter };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes `_meta.aoe` from the update (object or positional params) of a session/update line, or from each
+ * session/update element of a top-level batch array (core's process runner drops those
+ * on the session path, so this is defense in depth and batch elements are not counted),
+ * so an adapter cannot forge primitives that core trusts as proxy-validated.
+ * Keeps the line's delimiter and every other key; drops `_meta` when it ends up empty.
+ * Returns the line untouched when there is nothing to strip.
+ */
+export function stripAdapterAoe(line: Buffer): Buffer {
+  const parsed = parseBody(line);
+  if (!parsed) {
+    return line;
+  }
+  const { value, delimiter } = parsed;
+  const items = Array.isArray(value) ? value.filter(isUpdate) : isUpdate(value) ? [value] : [];
+  // Not `some`: every item must be stripped.
+  if (!items.map(stripItem).includes(true)) {
+    return line;
+  }
+  return Buffer.concat([Buffer.from(JSON.stringify(value)), delimiter]);
 }
 
 /** Type-sensitive id key: 1 and "1" differ. */

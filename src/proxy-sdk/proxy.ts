@@ -1,11 +1,12 @@
 // Inline stdio ACP proxy: relays NDJSON between the worker (this process's
 // stdin/stdout) and a spawned adapter, byte for byte, except for the proxy hello
-// on the initialize result and the frames interpreters and leases emit.
+// on the initialize result, the frames interpreters and leases emit, and the
+// `_meta.aoe` strip on adapter session/update frames.
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, idKey, injectHello, isAnchored, isObject } from "./envelope.js";
+import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject, parseBody, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -63,6 +64,11 @@ function parse(line: Buffer): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function hasAoe(value: Record<string, unknown>): boolean {
+  const update = sessionUpdateOf(value.params);
+  return isObject(update) && isObject(update._meta) && "aoe" in update._meta;
 }
 
 export class Proxy {
@@ -271,8 +277,13 @@ export class Proxy {
       child.stdout.on("end", () => {
         const rest = agentSplitter.end();
         if (rest) {
-          // Not a complete frame: forward it untouched and emit nothing after it.
-          this.writeToWorker(rest);
+          // Not a complete frame, but core's line reader still delivers it, so it is
+          // stripped too. Emit nothing after it.
+          const tail = parse(rest);
+          const out = tail ? this.vet(rest, tail) : this.vetBatch(rest);
+          if (out && !this.failure) {
+            this.writeToWorker(out);
+          }
           this.sealed = true;
         }
       });
@@ -330,6 +341,76 @@ export class Proxy {
     this.outWriter.write(buf).catch((err: Error) => this.fail(err));
   }
 
+  /** Strips adapter `_meta.aoe`. A throw (for example a too deeply nested value) fails the run; the unstripped line is never forwarded. */
+  private strip(line: Buffer): Buffer {
+    try {
+      return stripAdapterAoe(line);
+    } catch (err) {
+      this.fail(err instanceof Error ? err : new Error(String(err)));
+      return Buffer.alloc(0);
+    }
+  }
+
+  /**
+   * Validates one parsed adapter line and returns the bytes to forward, or null after failing the run (the
+   * line is then never forwarded). Shared by complete lines and the unterminated last line so the checks
+   * cannot diverge: a serde_json raw value key anywhere (see hasRawValueKey), a session/update whose update
+   * is not an object, then the `_meta.aoe` strip.
+   */
+  private vet(line: Buffer, value: Record<string, unknown>): Buffer | null {
+    if (hasRawValueKey(value)) {
+      this.fail(new Error("adapter frame has a serde_json raw value key"));
+      return null;
+    }
+    if (value.method !== "session/update") {
+      return line;
+    }
+    // Core's serde also decodes a sequence-form update, whose 4th element is `_meta`, and
+    // the strip only reads an object update, so fail the run rather than forward it.
+    if (this.hasNonObjectUpdate(value)) {
+      return null;
+    }
+    // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
+    if (!hasAoe(value)) {
+      return line;
+    }
+    const out = this.strip(line);
+    return this.failure ? null : out;
+  }
+
+  /** Fails the run and returns true when a session/update's update is neither an object nor null. */
+  private hasNonObjectUpdate(value: Record<string, unknown>): boolean {
+    const upd = sessionUpdateOf(value.params);
+    if (upd === undefined || upd === null || isObject(upd)) {
+      return false;
+    }
+    this.fail(new Error("adapter session/update update is not an object"));
+    return true;
+  }
+
+  /**
+   * Validates a top-level batch array like vet validates a single frame: a serde_json raw value key anywhere,
+   * or a session/update element whose update is not an object, fails the run (null). Otherwise the elements
+   * are stripped. Lines that are not JSON arrays pass through untouched.
+   */
+  private vetBatch(line: Buffer): Buffer | null {
+    const parsed = parseBody(line);
+    if (!parsed || !Array.isArray(parsed.value)) {
+      return line;
+    }
+    if (hasRawValueKey(parsed.value)) {
+      this.fail(new Error("adapter frame has a serde_json raw value key"));
+      return null;
+    }
+    for (const item of parsed.value) {
+      if (isObject(item) && item.method === "session/update" && this.hasNonObjectUpdate(item)) {
+        return null;
+      }
+    }
+    const out = this.strip(line);
+    return this.failure ? null : out;
+  }
+
   private trackInitialize(line: Buffer): void {
     const value = parse(line);
     const key = value && value.method === "initialize" ? idKey(value.id) : null;
@@ -342,8 +423,23 @@ export class Proxy {
     const value = parse(line);
     let out = line;
     if (value) {
+      const vetted = this.vet(line, value);
+      if (!vetted) {
+        return;
+      }
+      out = vetted;
       if (value.method === "session/update") {
-        if (!isAnchored(value)) {
+        // Core counts only notifications that carry an update, so decide on the bytes it receives:
+        // a rewritten line can differ from the original (`1e400` becomes `null`).
+        let forwarded: Record<string, unknown> | null = value;
+        if (out !== line) {
+          forwarded = parse(out);
+          if (!forwarded) {
+            this.fail(new Error("stripped adapter session/update is not a JSON object"));
+            return;
+          }
+        }
+        if (forwarded.id == null && sessionUpdateOf(forwarded.params) !== undefined) {
           this.adapterCount += 1;
         }
       } else if (!("method" in value)) {
@@ -352,6 +448,15 @@ export class Proxy {
           out = injectHello(line, this.opts.pluginId);
         }
       }
+    }
+    if (!value) {
+      // Core's process runner drops a top-level array line without counting it, so the
+      // elements are validated and stripped but not counted. Arrays never reach interpreters.
+      const vetted = this.vetBatch(line);
+      if (!vetted) {
+        return;
+      }
+      out = vetted;
     }
     this.writeToWorker(out);
     if (!value) {

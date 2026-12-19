@@ -88,6 +88,127 @@ describe("child lifecycle", () => {
     expect(() => h.proxy.leases.acquire({ sessionId: "s", kind: "busy", ttlMs: 1000 })).toThrow(/closed/);
   });
 
+  describe("when stripping an adapter frame throws", () => {
+    // JSON.parse accepts this depth but JSON.stringify throws RangeError, so the strip fails.
+    const deep = "[".repeat(20000) + "]".repeat(20000);
+    const update = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"_meta":{"aoe":{"x":1}},"deep":${deep}}}}`;
+
+    it.each([
+      ["a terminated line", `{"ok":1}\n${update}\n`],
+      ["an unterminated last line", `{"ok":1}\n${update}`],
+    ])("rejects run(), kills the adapter and forwards nothing from %s", async (_name, content) => {
+      const file = join(tempDir(), "out.ndjson");
+      writeFileSync(file, content);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await expect(h.done).rejects.toThrow(/call stack/);
+      expect(h.output().toString("utf8")).not.toContain("deep");
+      expect(h.output().toString("utf8")).not.toContain("aoe");
+    });
+  });
+
+  describe("when an adapter session/update has a non-object update", () => {
+    // serde decodes the sequence form and reads `_meta.aoe` from its 4th element; the strip cannot.
+    const seq = '["agent_message_chunk",{"type":"text","text":"x"},null,{"aoe":{"v":3,"key":"x"}}]';
+    const frame = (params: string) => `{"jsonrpc":"2.0","method":"session/update","params":${params}}`;
+
+    it.each([
+      ["object params", frame(`{"sessionId":"s","update":${seq}}`)],
+      ["positional params", frame(`["s",${seq}]`)],
+    ])("rejects run() and forwards nothing from %s", async (_name, line) => {
+      const file = join(tempDir(), "out.ndjson");
+      writeFileSync(file, `{"ok":1}\n${line}\n{"after":1}\n`);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await expect(h.done).rejects.toThrow(/update is not an object/);
+      expect(h.output().toString("utf8")).not.toContain("aoe");
+      expect(h.output().toString("utf8")).not.toContain("after");
+    });
+
+    it("rejects run() and forwards nothing from an unterminated last line", async () => {
+      const file = join(tempDir(), "out.ndjson");
+      writeFileSync(file, `{"ok":1}\n${frame(`{"sessionId":"s","update":${seq}}`)}`);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await expect(h.done).rejects.toThrow(/update is not an object/);
+      expect(h.output().toString("utf8")).not.toContain("aoe");
+      expect(h.output().toString("utf8")).not.toContain("agent_message_chunk");
+    });
+
+    it("still forwards an object update and a null update", async () => {
+      const file = join(tempDir(), "out.ndjson");
+      const object = frame('{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"}}');
+      const nul = frame('{"sessionId":"s","update":null}');
+      writeFileSync(file, `${object}\n${nul}\n`);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await h.done;
+      expect(h.lines()).toEqual([object, nul]);
+    });
+  });
+
+  describe("when an adapter frame has a serde_json raw value key", () => {
+    // serde_json (raw_value feature, on in core) replaces this object with the parsed content of its string value.
+    const wrap = (inner: string) => `{"$serde_json::private::RawValue":${JSON.stringify(inner)}}`;
+    const meta = `{"aoe":{"v":3,"key":"x"}}`;
+    const upd = (extra: string) => `{"sessionUpdate":"agent_message_chunk"${extra}}`;
+    const note = (params: string) => `{"jsonrpc":"2.0","method":"session/update","params":${params}}`;
+
+    it.each([
+      ["_meta", note(`{"sessionId":"s","update":${upd(`,"_meta":${wrap(meta)}`)}}`)],
+      ["update", note(`{"sessionId":"s","update":${wrap(upd(`,"_meta":${meta}`))}}`)],
+      ["params", note(wrap(`{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}`))],
+      ["the top level", wrap(note(`{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}`))],
+      ["result", `{"jsonrpc":"2.0","id":1,"result":${wrap('{"_meta":{"aoe":{"proxy":{}}}}')}}`],
+      ["method", `{"jsonrpc":"2.0","method":${wrap('"session/update"')},"params":{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}}`],
+      ["a nested field", note(`{"sessionId":"s","foo":{"bar":${wrap('{"a":1}')}},"update":${upd("")}}`)],
+      ["an array", note(`{"sessionId":"s","foo":[1,{"bar":[${wrap('{"a":1}')}]}],"update":${upd("")}}`)],
+    ])("rejects run() and forwards nothing when it is at %s", async (_name, line) => {
+      for (const content of [`{"ok":1}\n${line}\n{"after":1}\n`, `{"ok":1}\n${line}`]) {
+        const file = join(tempDir(), "out.ndjson");
+        writeFileSync(file, content);
+        const h = start(["emit", file, "0"]);
+        h.input.end();
+        await expect(h.done).rejects.toThrow(/raw value key/);
+        expect(h.output().toString("utf8")).not.toContain("private");
+        expect(h.output().toString("utf8")).not.toContain("after");
+      }
+    });
+
+    it("still forwards ordinary frames", async () => {
+      const file = join(tempDir(), "out.ndjson");
+      const lines = [note(`{"sessionId":"s","update":${upd(`,"_meta":{"vendor":{"x":1}}`)}}`), '{"jsonrpc":"2.0","id":1,"result":{"a":1}}'];
+      writeFileSync(file, lines.join("\n") + "\n");
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await h.done;
+      expect(h.lines()).toEqual(lines);
+    });
+  });
+
+  describe("when an adapter batch array has an invalid element", () => {
+    const meta = `{"aoe":{"v":3,"key":"x"}}`;
+    const seq = `["agent_message_chunk",{"type":"text","text":"x"},null,${meta}]`;
+    const note = (params: string) => `{"jsonrpc":"2.0","method":"session/update","params":${params}}`;
+    const ok = note('{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"}}');
+
+    it.each([
+      ["a raw value key", `[${ok},{"a":{"$serde_json::private::RawValue":"{}"}}]`, /raw value key/],
+      ["a sequence-form update", `[${ok},${note(`{"sessionId":"s","update":${seq}}`)}]`, /update is not an object/],
+    ])("rejects run() and forwards nothing from a batch with %s", async (_name, line, error) => {
+      for (const content of [`{"ok":1}\n${line}\n{"after":1}\n`, `{"ok":1}\n${line}`]) {
+        const file = join(tempDir(), "out.ndjson");
+        writeFileSync(file, content);
+        const h = start(["emit", file, "0"]);
+        h.input.end();
+        await expect(h.done).rejects.toThrow(error);
+        expect(h.output().toString("utf8")).not.toContain("aoe");
+        expect(h.output().toString("utf8")).not.toContain("private");
+        expect(h.output().toString("utf8")).not.toContain("after");
+      }
+    });
+  });
+
   it("rejects acquire after run() has resolved", async () => {
     const h = start(["eof"]);
     h.input.end();

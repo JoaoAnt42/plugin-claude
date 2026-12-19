@@ -1,6 +1,6 @@
 # ACP proxy SDK
 
-An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte. It only does three things: add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit beca877475b1bc26eb7e474aa1d761ac3a4ee768).
+An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte, except that it strips `_meta.aoe` from adapter `session/update` frames, including an unterminated last line and the `session/update` elements of a batch array, which are stripped but not counted because core's runner drops array lines (an adapter cannot forge primitives core trusts as proxy-validated). It only does four things: strip that key, add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit beca877475b1bc26eb7e474aa1d761ac3a4ee768).
 
 ```ts
 import { createProxy } from "./proxy-sdk/index.js";
@@ -31,12 +31,12 @@ process.exitCode = await done; // the adapter's exit status, after output is flu
 ```
 
 - The SDK adds `v`, `key` (`<process-random>:<counter>`) and `after_adapter_sequence` (the adapter `session/update` count so far). Emissions must not set `key` or `after_adapter_sequence`.
-- Adapter frames are counted only if they are `session/update` without `after_adapter_sequence`. Proxy-emitted frames never take a number.
+- An adapter `session/update` frame is counted only if it is a notification (no non-null `id`) that has an `update` key (even null) or a `params[1]`, decided on the bytes forwarded to the worker, so a frame whose strip rewrites `1e400` to `null` counts (elements of a top-level batch array are not counted, but each is validated like a single frame: a raw value key anywhere or a non-object update in a `session/update` element fails the run). Any `_meta.aoe` on the update of any `session/update` frame, counted or not (object `params.update` or positional `params[1]`) is removed before it reaches the worker (only that line is re-serialized, so JSON numbers beyond 2^53 elsewhere in it lose precision; an empty `_meta` is dropped). Interpreters still receive the adapter's original frame and raw bytes. A `session/update` whose update is neither an object nor null (core also decodes a sequence form) fails the run and nothing from that line is forwarded, for a complete line and for an unterminated last line alike (one shared check). An adapter line with a `$serde_json::private::` key in any object anywhere in the frame (any depth, including inside arrays and the `method` field) fails the run (core's parser would replace that object with the content of the key's string value). Proxy-emitted frames never take a number.
 - `proxy.emit(emission)` and the lease calls are valid only once `run()` has started successfully; before that, or if `run()` rejected at startup, they throw "proxy is not running". After the run ends, emits are ignored and `leases.acquire` throws. `emit` may be called from any async source. Relayed traffic is flow-controlled: a source is paused while more than 1 MiB is queued for its sink. Interpreter, `emit` and lease frames are not throttled, so their volume is the caller's to bound. Writes go through one FIFO queue of whole lines.
 - Lease frames carry an empty `agent_message_chunk` marked `ephemeral`, so core applies the lease and drops the frame.
 - `SIGINT`, `SIGTERM` and `SIGHUP` are forwarded to the adapter once, then SIGKILL after `killGraceMs` (default 5000). Client EOF ends the adapter's stdin.
 - `run()` resolves with the adapter's exit status after all output is flushed to the worker. `killGraceMs` bounds both the SIGKILL escalation and the shutdown flush: once the adapter has exited, the worker has `killGraceMs` to drain what is queued. If it stalls longer, the queued output is dropped, the adapter's pipes are destroyed and `run()` rejects with an "output abandoned after killGraceMs" error instead of resolving. A forced pipe close at the deadline (the adapter exited but its stdout stayed open, for example because a subprocess inherited it) also counts as abandoned output and makes `run()` reject.
-- A trailing line without a delimiter is forwarded untouched and nothing is emitted after it.
+- A trailing line without a delimiter is stripped of `_meta.aoe` like any other and nothing is emitted after it.
 
 ## passFds
 
@@ -51,6 +51,7 @@ The schema cannot express these, so `emit` rejects them:
 - `state` must be `started` or `ended`.
 - `started` needs `ttl_ms`, an integer in 1..3600000.
 - `ended` must omit `ttl_ms`.
+- `wakeup.at` must be an RFC 3339 timestamp with an offset (checked no stricter than core, so a year with a sign and any digit count, any separator character and any number of fraction digits also pass).
 
 ## Trace
 
@@ -60,3 +61,8 @@ With env `AOE_ACP_PROXY_TRACE=<path>` (or the `tracePath` option):
 - `<path>.client`: the bytes received from the worker.
 
 Both files are mode 0600. A trace failure is fatal: `run()` rejects and the adapter is killed.
+
+Warnings:
+
+- The trace is not redacted. Both files hold the full prompts and responses as plain text. Enable it only when you accept that, and delete both files afterwards.
+- Both files are opened with `w`, so a launch truncates any existing file at those paths. Two launches truncate each other's files when any of their files overlap, so pick paths where neither the file nor its `.client` companion matches another launch's (`trace` and `trace.client` collide).

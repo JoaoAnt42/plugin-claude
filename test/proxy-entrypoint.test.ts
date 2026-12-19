@@ -1,10 +1,14 @@
 // claude-proxy end to end: spawns the built entrypoint (run `npm run build` first).
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// The test timeout must exceed run()'s 15000 ms deadline, or vitest fails a stalled test
+// before the deadline can kill the child process group.
+vi.setConfig({ testTimeout: 30_000 });
 
 const PROXY = fileURLToPath(new URL("../.aoe-build/dist/proxy.js", import.meta.url));
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -25,6 +29,8 @@ interface RunOptions {
   /** Lines written to stdin; stdin ends once a response with this id arrives (or at once without one). */
   input?: string[];
   endOnId?: number;
+  /** Deadline in ms before the child is killed and the run rejects (default 15000). */
+  timeoutMs?: number;
 }
 
 function run(command: string, args: string[], opts: RunOptions = {}): Promise<Result> {
@@ -35,7 +41,17 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
     }
     stdio[Number(childFd)] = parentFd;
   }
-  const child = spawn(command, args, { stdio, env: opts.env ?? process.env });
+  // detached: own process group, so the kill below also reaches the node and adapter the launcher spawns.
+  const child = spawn(command, args, { stdio, env: opts.env ?? process.env, detached: true });
+  const killGroup = (): void => {
+    try {
+      process.kill(-child.pid!, "SIGKILL");
+    } catch {
+      // Group already gone, or never started: fall back to the child alone.
+      child.kill("SIGKILL");
+    }
+  };
+  const timeoutMs = opts.timeoutMs ?? 15000;
   const chunks: Buffer[] = [];
   let seen = "";
   const endOnId = opts.endOnId;
@@ -57,10 +73,20 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
   if (endOnId === undefined) {
     child.stdin!.end();
   }
-  return new Promise((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout: Buffer.concat(chunks) }));
-  });
+  return new Promise<Result>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      killGroup();
+      reject(new Error(`${command} ${args.join(" ")} timed out after ${timeoutMs} ms`));
+    }, timeoutMs);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout: Buffer.concat(chunks) });
+    });
+  }).finally(killGroup);
 }
 
 const lines = (buf: Buffer): string[] =>
@@ -143,6 +169,24 @@ describe("claude-proxy", () => {
         fds: { 9: fd },
       });
       expect(JSON.parse(lines(out.stdout)[0]).fd9).toBe("SANDBOX_VAR=1\n");
+    } finally {
+      closeSync(fd);
+    }
+  });
+
+  // Compares dev:ino, not "fd 9 is closed": the adapter's own Node can hold an unrelated fd 9 on some platforms.
+  it.each([
+    ["no env-file arg", ["--flag"]],
+    ["a bare /dev/fd/9 arg", ["/dev/fd/9"]],
+  ])("does not pass fd 9 to the adapter without --env-file /dev/fd/9 (%s)", async (_name, extra) => {
+    const file = join(dir, "fd9-negative.env");
+    writeFileSync(file, "SANDBOX_VAR=1\n");
+    const fd = openSync(file, "r");
+    try {
+      const { dev, ino } = fstatSync(fd);
+      const out = await run(LAUNCHER, [process.execPath, "--", PROBE, ...extra], { fds: { 9: fd } });
+      const { fd9Stat } = JSON.parse(lines(out.stdout)[0]) as { fd9Stat: { dev: number; ino: number } | null };
+      expect(fd9Stat === null || fd9Stat.dev !== dev || fd9Stat.ino !== ino).toBe(true);
     } finally {
       closeSync(fd);
     }
