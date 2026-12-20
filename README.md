@@ -44,6 +44,11 @@ drops its own tailer.
   separator. With no adapter command it prints a usage line and exits 2.
 - Env: `AOE_PROXY_LAUNCH_CONFIG` is removed from the adapter's environment.
   Everything else is inherited.
+- Launch config: `AOE_PROXY_LAUNCH_CONFIG` is the path to a JSON file with
+  `store_root`, `container_id` (or null) and `session_id`. The proxy reads it
+  (`src/launch-config.ts`) and hands it to `buildInterpreters`
+  (`src/interpreters.ts`). If the file is unreadable or invalid it warns on stderr
+  and continues without it.
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.
@@ -59,7 +64,14 @@ drops its own tailer.
   other's files when any of their files overlap, so pick paths where neither the file
   nor its `.client` companion matches another launch's (`trace` and `trace.client` collide). See
   `src/proxy-sdk/README.md`.
-- Measured p95 latency and RSS: not yet measured.
+- Measured added latency per update and RSS (`node scripts/bench-proxy.mjs`, 3 rounds of
+  5000 updates, node 22, difference of the proxied and direct quantiles, CI runners). The
+  target is an added p95 under 2 ms.
+
+  | runner | added p50 | added p95 | added p99 | peak RSS |
+  | --- | --- | --- | --- | --- |
+  | linux/x64 | 0.132 ms | 0.257 ms | 0.595 ms | 60 MB |
+  | darwin/arm64 | 0.153 ms | 0.737 ms | 2.646 ms | 55 MB |
 - Costs of declaring a proxy (core `docs/plugin-api.md`, v1.30.0): an agent row
   that declares a proxy is not probed, so its model and mode catalog stays empty
   until a real session runs; the bundled disk import of Claude conversations is
@@ -91,11 +103,14 @@ src/
   index.ts             the JSON-RPC worker loop
   rpc.ts               response builders
   proxy.ts             the claude-proxy entrypoint
+  launch-config.ts     reads the AOE_PROXY_LAUNCH_CONFIG file
+  interpreters.ts      buildInterpreters, the seam for the interpreters
   proxy-sdk/           the ACP proxy SDK
 scripts/
   write-aoe-wrapper.mjs generates the plugin-relative launchers
+  bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)
 test/                  worker-contract and framing tests
-test/e2e/              install smoke against the pinned aoe release (npm run test:e2e)
+test/e2e/              install smoke and proxy-hello lint-stream check against the pinned aoe release (npm run test:e2e)
 tests/aoe-pin.toml     the single core pin (version + rev)
 tests/parity/          parity case list
 tests/manifest/        Rust crate that validates the manifest against a pinned core release
