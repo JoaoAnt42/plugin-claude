@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanupAoe, ensureAoe, makeThrowawayHome, stageSource } from "./aoe";
+import { cleanAoeEnv, cleanupAoe, ensureAoe, makeThrowawayHome, stageSource } from "./aoe";
 
 describe("aoe plugin install --dev", () => {
   let aoe = "";
@@ -19,7 +19,7 @@ describe("aoe plugin install --dev", () => {
       cwd: home,
       encoding: "utf8",
       // Throwaway HOME so the real config and daemon are never touched.
-      env: { ...process.env, HOME: home, XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_STATE_HOME: "" },
+      env: { ...cleanAoeEnv(), HOME: home, XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_STATE_HOME: "" },
       timeout: 240_000,
     });
 
@@ -29,12 +29,17 @@ describe("aoe plugin install --dev", () => {
   });
 
   afterAll(() => {
-    if (aoe && home) {
-      // Stop the daemon the install may have started (needs the binary), then drop the HOME.
-      run(["serve", "--stop"]);
-      fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try {
+      if (aoe && home) {
+        // Stop the daemon the install may have started (needs the binary). A daemon that
+        // will not stop fails the run instead of leaking into the next one.
+        const stop = run(["serve", "--stop"]);
+        expect(stop.status, `${stop.stdout}\n${stop.stderr}`).toBe(0);
+      }
+    } finally {
+      if (home) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      cleanupAoe();
     }
-    cleanupAoe();
   });
 
   it("installs this checkout and lists it", () => {
