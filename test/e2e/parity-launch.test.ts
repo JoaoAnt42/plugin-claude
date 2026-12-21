@@ -7,12 +7,13 @@
 // same values as aoe-plugin.toml, so a green case alone would not prove the plugin drives
 // it. A second HOME installs a staged copy of the manifest with three values changed
 // (yolo flag, hooks file, trust file) and asserts the changed values, and not the
-// fallback's, reach the launch. This was cheaper than `aoe plugin disable` before/after,
+// fallback's, reach the launch. T10 does the same in its own HOME with the session-name
+// flag (the stub's --help advertises both --name and --x-name). This was cheaper than
+// `aoe plugin disable` before/after,
 // which needs no second install but shows nothing when the two declarations agree.
 //
 // Rows left pending have no observable here: T9 (`--append-system-prompt` is applied on
-// the sandbox path only), T10 (`--name` needs `session.name_agent_session` and a core
-// attestation not probed yet), T11/T12 (resume and fork argv are not declarable at API 52),
+// the sandbox path only), T11/T12 (resume and fork argv are not declarable at API 52),
 // T18 (the Enter delay is a timing), T39 (recorded stores), T43/T44 (`aoe uninstall`,
 // `agent_hooks`).
 import fs from "node:fs";
@@ -176,5 +177,38 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
     const trust = readJson<Trust>(path.join(box.home, ".claude-x.json"));
     expect(trust.projects[launched.project].hasTrustDialogAccepted).toBe(true);
     expect(fs.existsSync(path.join(box.home, ".claude.json"))).toBe(false);
+  });
+});
+
+describe("a typed title names the agent session through the declared flag", () => {
+  let box: AoeSandbox;
+  let argv: string[] = [];
+  const title = "O'Brien's plan";
+
+  beforeAll(async () => {
+    box = makeSandbox(aoe);
+    // makeSandbox seeds a [session] table; a second one would not parse, so extend it.
+    const config = path.join(box.home, ".config/agent-of-empires/config.toml");
+    fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("[session]\n", "[session]\nname_agent_session = true\n"));
+    expect(fs.readFileSync(config, "utf8")).toContain("name_agent_session = true");
+    install(box, (text) => {
+      const from = 'session_name_flag = "--name"';
+      if (!text.includes(from)) throw new Error(`aoe-plugin.toml no longer holds ${from}`);
+      return text.replace(from, 'session_name_flag = "--x-name"');
+    });
+    const approve = box.run(["hooks", "approve"]);
+    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    argv = (await launch(box, ["--title", title])).argv;
+  });
+
+  afterAll(() => {
+    if (box) teardownSandbox(box);
+  });
+
+  it("T10 the declared name flag carries the typed title as one argument", () => {
+    const at = argv.indexOf("--x-name");
+    expect(at, `no --x-name in ${JSON.stringify(argv)}`).toBeGreaterThanOrEqual(0);
+    expect(argv[at + 1], JSON.stringify(argv)).toBe(title);
+    expect(argv).not.toContain("--name");
   });
 });
