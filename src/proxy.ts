@@ -20,17 +20,20 @@ if (!command) {
   const launch = readLaunchConfig(process.env);
   const env = { ...process.env };
   delete env[LAUNCH_CONFIG_ENV];
+  // The interpreters emit through the proxy, which is built after them: `proxy` is only read once a task runs.
+  const { interpreters, dispose } = buildInterpreters(launch, { command, args, emit: (emission) => proxy.emit(emission) });
+  const proxy = createProxy({
+    pluginId: PLUGIN_ID,
+    command,
+    args,
+    interpreters,
+    env,
+    // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it
+    // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
+    passFds,
+  });
   try {
-    process.exitCode = await createProxy({
-      pluginId: PLUGIN_ID,
-      command,
-      args,
-      interpreters: buildInterpreters(launch),
-      env,
-      // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it
-      // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
-      passFds,
-    }).run();
+    process.exitCode = await proxy.run();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "EBADF" && passFds.includes(9)) {
       console.error("claude-proxy: the adapter argv names --env-file /dev/fd/9 but fd 9 is not open, so it cannot be passed on");
@@ -38,5 +41,7 @@ if (!command) {
       console.error(err);
     }
     process.exitCode = 1;
+  } finally {
+    dispose();
   }
 }
