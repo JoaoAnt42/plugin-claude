@@ -1,0 +1,9 @@
+> write a long essay
+
+⎿  Interrupted by user
+
+ What should Claude do instead?
+
+╭──────────────────────╮
+│ ❯                    │
+╰──────────────────────╯

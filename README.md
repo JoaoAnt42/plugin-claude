@@ -6,7 +6,7 @@ An [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
 plugin. It declares a runtime worker that speaks JSON-RPC 2.0 over
 newline-delimited JSON on stdio. The worker is a no-op for now: it answers every
 request with `-32601`. It claims the bundled `claude` terminal tool, declaring its
-launch, hooks and trust data in the manifest, and takes over the bundled `claude`
+launch, hooks, trust and pane detection data in the manifest, and takes over the bundled `claude`
 ACP agent behind a proxy, `claude-proxy` (see below).
 
 ## Install into Agent of Empires

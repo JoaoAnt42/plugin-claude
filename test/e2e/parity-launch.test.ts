@@ -8,9 +8,7 @@
 // it. A second HOME installs a staged copy of the manifest with three values changed
 // (yolo flag, hooks file, trust file) and asserts the changed values, and not the
 // fallback's, reach the launch. T10 does the same in its own HOME with the session-name
-// flag (the stub's --help advertises both --name and --x-name). This was cheaper than
-// `aoe plugin disable` before/after,
-// which needs no second install but shows nothing when the two declarations agree.
+// flag (the stub's --help advertises both --name and --x-name). The disable then enable case below reuses the changed yolo flag to show the fallback returns.
 //
 // Rows left pending have no observable here: T9 (`--append-system-prompt` is applied on
 // the sandbox path only), T11/T12 (resume and fork argv are not declarable at API 52),
@@ -177,6 +175,43 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
     const trust = readJson<Trust>(path.join(box.home, ".claude-x.json"));
     expect(trust.projects[launched.project].hasTrustDialogAccepted).toBe(true);
     expect(fs.existsSync(path.join(box.home, ".claude.json"))).toBe(false);
+  });
+});
+
+describe("disabling the plugin restores core's bundled fallback", () => {
+  let box: AoeSandbox;
+
+  /** Run a plugin lifecycle command, re-approve hooks (the active declaration changes), launch with --yolo. */
+  async function toggleAndLaunch(action: "disable" | "enable"): Promise<string[]> {
+    const toggle = box.run(["plugin", action, "agent-of-empires.claude"]);
+    expect(toggle.status, `${toggle.stdout}\n${toggle.stderr}`).toBe(0);
+    const approve = box.run(["hooks", "approve"]);
+    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    return (await launch(box, ["--yolo"])).argv;
+  }
+
+  beforeAll(() => {
+    box = makeSandbox(aoe);
+    install(box, (text) => text.replace(`flag = "${YOLO_FLAG}"`, 'flag = "--x-yolo"'));
+  });
+
+  afterAll(() => {
+    if (box) teardownSandbox(box);
+  });
+
+  it("T2 the plugin's yolo flag applies, then the fallback's after disable, then the plugin's after enable", async () => {
+    const approve = box.run(["hooks", "approve"]);
+    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    const takeover = (await launch(box, ["--yolo"])).argv;
+    expect(takeover).toContain("--x-yolo");
+    expect(takeover).not.toContain(YOLO_FLAG);
+
+    const fallback = await toggleAndLaunch("disable");
+    expect(fallback).toContain(YOLO_FLAG);
+    expect(fallback).not.toContain("--x-yolo");
+
+    const again = await toggleAndLaunch("enable");
+    expect(again).toContain("--x-yolo");
   });
 });
 

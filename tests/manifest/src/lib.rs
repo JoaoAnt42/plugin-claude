@@ -196,6 +196,27 @@ mod tests {
     }
 
     /// The built launcher cannot be asserted here; the path must stay plugin-relative.
+    /// The plugin declares pane detection: native_or_pane with a bounded flat rule list.
+    #[test]
+    fn shipped_manifest_declares_pane_detection() {
+        let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
+        let claude = manifest
+            .agent_integrations
+            .first()
+            .expect("the manifest must declare the claude agent integration");
+        let detection = claude
+            .detection
+            .as_ref()
+            .expect("claude needs a detection table");
+        assert!(detection.mode.reads_pane());
+        let rules = detection.pane.as_deref().unwrap_or_default();
+        assert!(!rules.is_empty() && rules.len() <= 32, "1 to 32 pane rules");
+        assert!(manifest
+            .capabilities
+            .iter()
+            .any(|cap| cap.as_str() == "session.integration"));
+    }
+
     #[test]
     fn proxy_command_is_plugin_relative() {
         let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
