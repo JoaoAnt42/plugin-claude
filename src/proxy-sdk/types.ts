@@ -55,6 +55,18 @@ export interface Monitor {
   description?: string | null;
 }
 
+/** A primitive a proxy claims in its hello's `handles`: core then skips its own parsing of that data. */
+export type Primitive =
+  | "parent_tool_call"
+  | "memory_recall"
+  | "ephemeral"
+  | "wakeup"
+  | "monitor"
+  | "background_task"
+  | "workflow_run"
+  | "rate_limit"
+  | "turn_error";
+
 /** The `_meta.aoe` primitives an interpreter may set. The SDK adds v, key and after_adapter_sequence. */
 export interface AoePrimitives {
   parent_tool_call?: string;
@@ -93,6 +105,12 @@ export interface ProxyOptions {
   command: string;
   args?: string[];
   interpreters?: Interpreter[];
+  /**
+   * The primitives this proxy emits, sent as the hello's `handles`. Default: none, a pass-through proxy.
+   * Claim exactly what the interpreters emit: core drops the connection on an unclaimed one and loses
+   * the data of a claimed one that is never sent. `monitor` needs `background_task`.
+   */
+  handles?: Primitive[];
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   /** Open parent fds (3 and up) handed to the adapter at the same number. Each must be open in this process. */

@@ -1,0 +1,58 @@
+// The hello's `handles` must equal what the interpreters emit: core drops the connection on an
+// unclaimed primitive (ContractViolation) and loses the data of a claimed one that never comes.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HANDLES } from "../../src/interpreters";
+import { createClaudeLifecycle } from "../../src/interpreters/claude-lifecycle";
+import { Tracker } from "../../src/interpreters/tracker";
+import type { Emission, Frame } from "../../src/proxy-sdk/index";
+import { FakeFiles, STORE } from "./fakes";
+
+const SESSION = "sess-1";
+
+const frame = (update: Record<string, unknown>): Frame => {
+  const value = { jsonrpc: "2.0", method: "session/update", params: { sessionId: SESSION, update } };
+  return { value, raw: Buffer.from(JSON.stringify(value)) };
+};
+const metadata = (toolCallId: string, toolName: string, toolResponse: unknown) =>
+  frame({ sessionUpdate: "tool_call_update", toolCallId, _meta: { claudeCode: { toolName, toolResponse } } });
+
+/** The claimable primitives an emission carries (`lease` is not claimable). */
+const claimed = (emission: Emission): string[] => Object.keys(emission.aoe).filter((key) => key !== "lease");
+
+describe("handles", () => {
+  let tracker: Tracker;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const files = new FakeFiles();
+    files.put(`${STORE}/projects/-enc/${SESSION}.jsonl`, "");
+    tracker = new Tracker({ files, emit: () => undefined });
+  });
+  afterEach(() => {
+    tracker.dispose();
+    vi.useRealTimers();
+  });
+
+  it("claims monitor only with background_task", () => {
+    if (HANDLES.includes("monitor")) {
+      expect(HANDLES).toContain("background_task");
+    }
+  });
+
+  it("equals the set of primitives the interpreters emit", () => {
+    const interpret = createClaudeLifecycle(tracker, () => Date.parse("2026-12-19T10:00:00Z"));
+    const emitted = [
+      metadata("tc-1", "Bash", { backgroundTaskId: "b1" }),
+      metadata("tc-2", "Workflow", { status: "async_launched", taskId: "t2", runId: "r2", workflowName: "W" }),
+      metadata("tc-1", "TaskStop", { task_id: "b1", message: "Successfully stopped task b1" }),
+      frame({ sessionUpdate: "tool_call", toolCallId: "tc-3", title: "ScheduleWakeup", rawInput: { delaySeconds: 60 } }),
+      frame({ sessionUpdate: "tool_call", toolCallId: "tc-4", title: "Monitor", rawInput: { description: "d" } }),
+    ].flatMap((f) => interpret(f));
+    expect(emitted).toHaveLength(5);
+    const seen = new Set(emitted.flatMap(claimed));
+    for (const key of seen) {
+      expect(HANDLES, `emitted ${key} is not claimed`).toContain(key);
+    }
+    expect([...seen].sort()).toEqual([...HANDLES].sort());
+  });
+});

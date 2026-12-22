@@ -154,5 +154,5 @@ failure_policy = "neutral_boot"
 
 [agent_integrations.acp.proxy]
 command = ".aoe-build/node/bin/claude-proxy"
-protocol_version = 1
+protocol_version = 2
 primitive_schema_version = 3

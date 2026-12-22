@@ -11,6 +11,7 @@ export type {
   LeaseOp,
   LeaseVerb,
   Monitor,
+  Primitive,
   ProxyOptions,
   RunProgress,
   RunState,

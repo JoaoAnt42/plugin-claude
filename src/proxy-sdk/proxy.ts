@@ -88,6 +88,10 @@ export class Proxy {
   private fail: (err: Error) => void = () => undefined;
 
   constructor(opts: ProxyOptions) {
+    // Core refuses this hello: only a `background_task` `ended` ends a claimed monitor.
+    if (opts.handles?.includes("monitor") && !opts.handles.includes("background_task")) {
+      throw new Error("handles: monitor needs background_task");
+    }
     this.opts = opts;
     this.input = opts.input ?? process.stdin;
     this.output = opts.output ?? process.stdout;
@@ -445,7 +449,7 @@ export class Proxy {
       } else if (!("method" in value)) {
         const key = idKey(value.id);
         if (key && this.pendingInitialize.delete(key) && isObject(value.result) && !("error" in value)) {
-          out = injectHello(line, this.opts.pluginId);
+          out = injectHello(line, this.opts.pluginId, this.opts.handles);
         }
       }
     }

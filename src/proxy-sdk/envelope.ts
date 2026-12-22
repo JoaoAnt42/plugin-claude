@@ -2,9 +2,9 @@
 
 import { randomBytes } from "node:crypto";
 import { splitDelimiter } from "./lines.js";
-import type { AoePrimitives, Emission, LeaseOp } from "./types.js";
+import type { AoePrimitives, Emission, LeaseOp, Primitive } from "./types.js";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const PRIMITIVE_SCHEMA_VERSION = 3;
 export const LEASE_TTL_MIN_MS = 1;
 export const LEASE_TTL_MAX_MS = 3_600_000;
@@ -227,11 +227,11 @@ export function idKey(id: unknown): string | null {
 }
 
 /**
- * Merges the proxy hello into an initialize result line, keeping the line's
+ * Merges the proxy hello, with the claimed `handles`, into an initialize result line, keeping the line's
  * delimiter and every other key. Returns the line untouched when it is not an
  * object with an object result.
  */
-export function injectHello(line: Buffer, pluginId: string): Buffer {
+export function injectHello(line: Buffer, pluginId: string, handles: readonly Primitive[] = []): Buffer {
   const { body, delimiter } = splitDelimiter(line);
   let value: unknown;
   try {
@@ -245,6 +245,11 @@ export function injectHello(line: Buffer, pluginId: string): Buffer {
   const result = value.result;
   const meta = isObject(result._meta) ? result._meta : (result._meta = {});
   const aoe = isObject(meta.aoe) ? meta.aoe : (meta.aoe = {});
-  aoe.proxy = { plugin_id: pluginId, protocol_version: PROTOCOL_VERSION, primitive_schema_version: PRIMITIVE_SCHEMA_VERSION };
+  aoe.proxy = {
+    plugin_id: pluginId,
+    protocol_version: PROTOCOL_VERSION,
+    primitive_schema_version: PRIMITIVE_SCHEMA_VERSION,
+    handles: [...handles],
+  };
   return Buffer.concat([Buffer.from(JSON.stringify(value)), delimiter]);
 }
