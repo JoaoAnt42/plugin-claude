@@ -58,7 +58,7 @@ platforms = ["linux", "macos"]
 # claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
 # written by scripts/write-aoe-wrapper.mjs.
 # Interim cost: while this plugin claims the terminal tool, new claude sessions get no
-# --resume/--session-id and no conversation id capture (not declarable at API 52; tracked
+# --resume/--session-id and no conversation id capture (not declared yet; tracked
 # in #3 and core #5313/#5314), and no sandbox mounts (tracked in #4). Every sandboxed claude
 # launch gets a staged config directory at /root/.claude holding only the AoE hooks and the
 # trust record (the host ~/.claude files are not copied), and existing sandboxed sessions with
