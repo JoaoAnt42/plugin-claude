@@ -11,12 +11,15 @@ const cases = (parse(fs.readFileSync(path.join(here, "../../tests/parity/cases.t
   case: { id: string; status: string }[];
 }).case;
 
+// A string literal is matched first and kept whole, so `//` or `/*` inside one is not a comment.
+const STRING_OR_COMMENT = /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$/gm;
+
 /** Source of every test file in test/e2e with comments removed, so a commented-out test does not count. */
 function sources(): string[] {
   return fs
     .readdirSync(here)
     .filter((name) => name.endsWith(".test.ts"))
-    .map((file) => fs.readFileSync(path.join(here, file), "utf8").replace(/\/\*[\s\S]*?\*\/|(^|[^:"'`])\/\/.*$/gm, "$1"));
+    .map((file) => fs.readFileSync(path.join(here, file), "utf8").replace(STRING_OR_COMMENT, (m, str) => str ?? ""));
 }
 
 /** Ids that open a test title in test/e2e, read from the source so no test has to run. */
@@ -44,7 +47,7 @@ describe("parity case list", () => {
 
   it("skips no test", () => {
     // A skipped or conditional test still carries its id, so ban the modifiers outright.
-    const modifier = /\b(?:it|test|describe)\.(?:skip|todo|only|skipIf|runIf)\b|\b(?:xit|xtest|xdescribe)\(/;
+    const modifier = /\b(?:it|test|describe)(?:\.\w+)*\.(?:skip|todo|only|skipIf|runIf)\b|\b(?:xit|xtest|xdescribe)\(/;
     expect(sources().filter((source) => modifier.test(source))).toEqual([]);
   });
 
