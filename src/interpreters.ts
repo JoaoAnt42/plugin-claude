@@ -1,5 +1,6 @@
 import { claudeStoreRoot, hostFileSource, sandboxFileSource } from "./interpreters/file-source.js";
 import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
+import { createClaudeToolCalls } from "./interpreters/claude-tool-calls.js";
 import { LoadWindow, sniffLines } from "./interpreters/load-window.js";
 import { claudeStoreFromArgs } from "./interpreters/sandbox-env.js";
 import { Tracker, type TrackerOptions } from "./interpreters/tracker.js";
@@ -42,7 +43,7 @@ export function buildInterpreters(
   const sniff = sniffLines((line) => loadWindow.onClientLine(line));
   process.stdin.on("data", sniff);
   return {
-    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow)],
+    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createClaudeToolCalls(loadWindow)],
     dispose() {
       // The tailers and renewal timers stop with the session.
       tracker.dispose();
