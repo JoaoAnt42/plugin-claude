@@ -215,6 +215,68 @@ mod tests {
         assert_eq!(command, ".aoe-build/node/bin/claude-proxy");
     }
 
+    /// Read `assets/agents/claude.toml` from the pinned core checkout cargo fetched for `aoe-plugin-api`.
+    fn pinned_fallback() -> String {
+        let rev = pin_value("rev");
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".cargo")))
+            .expect("CARGO_HOME or HOME must be set");
+        let checkouts = cargo_home.join("git/checkouts");
+        for repo in std::fs::read_dir(&checkouts).expect("cargo git checkouts dir must exist") {
+            let repo = repo.unwrap().path();
+            if !repo
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("agent-of-empires-")
+            {
+                continue;
+            }
+            for dir in std::fs::read_dir(&repo).unwrap() {
+                let dir = dir.unwrap().path();
+                let short = dir.file_name().unwrap().to_string_lossy().into_owned();
+                if rev.starts_with(&short) {
+                    return std::fs::read_to_string(dir.join("assets/agents/claude.toml"))
+                        .expect("pinned core must ship assets/agents/claude.toml");
+                }
+            }
+        }
+        panic!("no cargo checkout of agent-of-empires at {rev} under {checkouts:?}");
+    }
+
+    /// The plugin's `claude` entry must equal core's offline fallback at the pin, except the
+    /// fields in `PLUGIN_ONLY`. While the plugin claims the tool, its values replace the fallback.
+    #[test]
+    fn claude_entry_matches_pinned_core_fallback() {
+        // Fields the plugin declares that the fallback does not: the ACP takeover.
+        const PLUGIN_ONLY: &[&str] = &["acp"];
+        let entry = |text: &str| -> toml::Table {
+            let manifest: PluginManifest = toml::from_str(text).expect("manifest must parse");
+            assert_declarations(&manifest, &["claude"]);
+            toml::Value::try_from(&manifest.agent_integrations[0])
+                .expect("entry must serialize")
+                .try_into()
+                .expect("entry must be a table")
+        };
+        let mut plugin = entry(MANIFEST);
+        let fallback = entry(&pinned_fallback());
+        for key in PLUGIN_ONLY {
+            assert!(
+                plugin.remove(*key).is_some(),
+                "PLUGIN_ONLY lists `{key}` but the plugin entry no longer declares it"
+            );
+            assert!(
+                !fallback.contains_key(*key),
+                "the pinned fallback now declares `{key}`; drop it from PLUGIN_ONLY"
+            );
+        }
+        assert_eq!(
+            plugin, fallback,
+            "plugin claude entry drifted from the pinned core fallback"
+        );
+    }
+
     /// A manifest that lacks an expected tool must fail the declaration check.
     #[test]
     #[should_panic(expected = "agent_integrations tools differ")]
