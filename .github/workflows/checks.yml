@@ -98,7 +98,7 @@ jobs:
     # Not a required check: it is skipped on most PRs. A failed or timed-out
     # gate runs it (fail closed); only an explicit run=false skips it.
     needs: macos-gate
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.macos-gate.result != 'success' || needs.macos-gate.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.macos-gate.result != 'success' || needs.macos-gate.outputs.run != 'false') }}
     # Fork and Dependabot code stays off the self-hosted Mac minis (PRs by head
     # repo, actor and author, so re-runs hold too). No merge queue here.
     # Killswitch: repo variable AOE_MINI_DISABLED=true sends every run to macos-latest.
