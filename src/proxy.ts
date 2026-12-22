@@ -21,12 +21,13 @@ if (!command) {
   const env = { ...process.env };
   delete env[LAUNCH_CONFIG_ENV];
   // The interpreters emit through the proxy, which is built after them: `proxy` is only read once a task runs.
-  const { interpreters, handles, dispose } = buildInterpreters(launch, { command, args, emit: (emission) => proxy.emit(emission) });
+  const { interpreters, promptErrorInterpreters, handles, dispose } = buildInterpreters(launch, { command, args, emit: (emission) => proxy.emit(emission) });
   const proxy = createProxy({
     pluginId: PLUGIN_ID,
     command,
     args,
     interpreters,
+    promptErrorInterpreters,
     handles,
     env,
     // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it

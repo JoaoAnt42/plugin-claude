@@ -2,10 +2,11 @@ import { claudeStoreRoot, hostFileSource, sandboxFileSource } from "./interprete
 import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
 import { LoadWindow, sniffLines } from "./interpreters/load-window.js";
 import { createRateLimit } from "./interpreters/rate-limit.js";
+import { createTurnError } from "./interpreters/turn-error.js";
 import { claudeStoreFromArgs } from "./interpreters/sandbox-env.js";
 import { Tracker, type TrackerOptions } from "./interpreters/tracker.js";
 import type { LaunchConfig } from "./launch-config.js";
-import type { Interpreter, Primitive } from "./proxy-sdk/index.js";
+import type { Interpreter, Primitive, PromptErrorInterpreter } from "./proxy-sdk/index.js";
 
 // The Claude interpreters are off unless this is "1". Core still parses Claude's own
 // `_meta` on a proxied stream and would emit every background task, wakeup and monitor
@@ -18,10 +19,11 @@ const INTERPRETERS_ENV = "AOE_CLAUDE_INTERPRETERS";
  * set in its hello while they run. Core drops the connection on an unclaimed primitive, and
  * skips its own parsing of a claimed one, so a claim the interpreters never send loses data.
  */
-export const HANDLES: readonly Primitive[] = ["background_task", "workflow_run", "wakeup", "monitor", "rate_limit", "ephemeral"];
+export const HANDLES: readonly Primitive[] = ["background_task", "workflow_run", "wakeup", "monitor", "rate_limit", "turn_error", "ephemeral"];
 
 export interface BuiltInterpreters {
   interpreters: Interpreter[];
+  promptErrorInterpreters: PromptErrorInterpreter[];
   /** The hello's `handles`: {@link HANDLES} while the interpreters run, else none. */
   handles: Primitive[];
   /** Stops the tailers, renewal timers and stdin listener. Call it when the session ends. */
@@ -37,7 +39,7 @@ export function buildInterpreters(
   { command, args, emit }: { command: string; args: string[]; emit: TrackerOptions["emit"] },
 ): BuiltInterpreters {
   if (process.env[INTERPRETERS_ENV] !== "1") {
-    return { interpreters: [], handles: [], dispose() {} };
+    return { interpreters: [], promptErrorInterpreters: [], handles: [], dispose() {} };
   }
   // A sandbox launch's argv starts with the container runtime binary (docker, podman or container), which also runs the exec.
   const containerId = launch?.containerId || null;
@@ -54,6 +56,7 @@ export function buildInterpreters(
   return {
     // The lifecycle interpreter runs first: it feeds the load window every agent frame.
     interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createRateLimit(loadWindow)],
+    promptErrorInterpreters: [createTurnError()],
     handles: [...HANDLES],
     dispose() {
       // The tailers and renewal timers stop with the session.

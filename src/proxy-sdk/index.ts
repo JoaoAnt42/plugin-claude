@@ -13,6 +13,8 @@ export type {
   Monitor,
   OverageStatus,
   Primitive,
+  PromptErrorInterpreter,
+  PromptFailure,
   ProxyOptions,
   RateLimit,
   RateLimitStatus,

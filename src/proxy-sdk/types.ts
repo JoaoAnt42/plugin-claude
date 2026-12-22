@@ -126,11 +126,24 @@ export interface Frame {
 /** Sync and pure: emissions are queued after the source frame, in registration order. */
 export type Interpreter = (frame: Frame) => Emission[];
 
+/** An adapter's JSON-RPC error response to a client `session/prompt`. */
+export interface PromptFailure {
+  /** The `sessionId` of the prompt request. */
+  sessionId: string;
+  /** The response's `error` object. */
+  error: Record<string, unknown>;
+}
+
+/** Sync and pure: emissions are queued before the error response, so core reads them first. */
+export type PromptErrorInterpreter = (failure: PromptFailure) => Emission[];
+
 export interface ProxyOptions {
   pluginId: string;
   command: string;
   args?: string[];
   interpreters?: Interpreter[];
+  /** Run on each `session/prompt` error response, before it is forwarded. */
+  promptErrorInterpreters?: PromptErrorInterpreter[];
   /**
    * The primitives this proxy emits, sent as the hello's `handles`. Default: none, a pass-through proxy.
    * Claim exactly what the interpreters emit: core drops the connection on an unclaimed one and loses

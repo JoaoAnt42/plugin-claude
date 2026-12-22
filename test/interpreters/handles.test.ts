@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDLES } from "../../src/interpreters";
 import { createClaudeLifecycle } from "../../src/interpreters/claude-lifecycle";
 import { createRateLimit } from "../../src/interpreters/rate-limit";
+import { createTurnError } from "../../src/interpreters/turn-error";
 import { Tracker } from "../../src/interpreters/tracker";
 import type { Emission, Frame } from "../../src/proxy-sdk/index";
 import { FakeFiles, STORE } from "./fakes";
@@ -51,7 +52,8 @@ describe("handles", () => {
       frame({ sessionUpdate: "tool_call", toolCallId: "tc-4", title: "Monitor", rawInput: { description: "d" } }),
       frame({ sessionUpdate: "usage_update", used: 1, size: 2, _meta: { "_claude/rateLimit": { status: "rejected", resetsAt: 4_102_444_800 } } }),
     ].flatMap((f) => [...interpret(f), ...rateLimit(f)]);
-    expect(emitted).toHaveLength(6);
+    emitted.push(...createTurnError()({ sessionId: SESSION, error: { code: -32603, message: "limit", data: { errorKind: "rate_limit" } } }));
+    expect(emitted).toHaveLength(7);
     const seen = new Set(emitted.flatMap(claimed));
     for (const key of seen) {
       expect(HANDLES, `emitted ${key} is not claimed`).toContain(key);
