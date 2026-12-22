@@ -142,6 +142,12 @@ describe("claude tool-call interpreter", () => {
       expect((e2.update.content as Array<{ newText: string }>)[0].newText).toBe(`${"a".repeat(16384)}\n\u2026[truncated]`);
     });
 
+    it("keeps the adapter's own content blocks and appends the diff", () => {
+      const text = { type: "content", content: { type: "text", text: "wrote it" } };
+      const e = only(diffOf({ type: "create", filePath: "/f", content: "x" }, { content: [text] }));
+      expect(e.update.content).toEqual([text, { type: "diff", path: "/f", newText: "x" }]);
+    });
+
     it("emits nothing when the frame has a diff block already", () => {
       const content = [{ type: "diff", path: "/f", newText: "x" }];
       expect(interpret(diffOf({ type: "create", filePath: "/f", content: "x" }, { content }))).toEqual([]);

@@ -58,7 +58,7 @@ drops its own tailer.
   `_meta` on a proxied stream and would emit each of these twice. The flag goes away
   once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.
   The same flag turns on the tool-call interpreter (`src/interpreters/claude-tool-calls.ts`),
-  which emits one `tool_call` per source frame, a full copy of the adapter's update plus
+  which emits one `tool_call` per source frame, a copy of every field core maps from the adapter's update plus
   `_meta.aoe`: `parent_tool_call` from `claudeCode.parentToolUseId`, `memory_recall` from the
   `memory_recall` tool, `plan_proposal` from the `ExitPlanMode` plan, and `tool_presentation`
   (label only, schema 3 has no `role`) for `Skill`, `claude-skill` and `Workflow`. A Write's

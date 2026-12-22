@@ -9,8 +9,8 @@
 //
 // The three primitives core reads on a `tool_call` body only are emitted as ONE
 // `tool_call` per source frame. Core maps that body like an adapter frame and a
-// second `tool_call` with the same id replaces the in-flight tool, so the body is a
-// full copy of the adapter's update (without its `_meta`). The diff rides on a
+// second `tool_call` with the same id replaces the in-flight tool, so the body copies
+// every field core maps from the adapter's update (not its `_meta`). The diff rides on a
 // `tool_call_update` whose only change is the `content`, with an empty `aoe`.
 // Staying in core: heartbeat (#67), AskUserQuestion and the ExitPlanMode approval
 // plan (core #7837), and compaction text (the adapter sends a typed update).
@@ -23,7 +23,7 @@ import type { LoadWindow } from "./load-window.js";
 const MAX_DIFF_TEXT_BYTES = 16 * 1024;
 
 /** The `tool_call` fields core maps, copied so the emission changes nothing about the tool. */
-const BODY_KEYS = ["sessionUpdate", "toolCallId", "title", "kind", "status", "rawInput", "content", "locations"] as const;
+const BODY_KEYS = ["sessionUpdate", "toolCallId", "title", "kind", "status", "rawInput", "content", "locations", "rawOutput"] as const;
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
@@ -99,7 +99,9 @@ function writeDiff(update: Record<string, unknown>, claude: Record<string, unkno
   if (Array.isArray(update.content) && update.content.some((block) => isObject(block) && block.type === "diff")) {
     return null;
   }
-  return [{ type: "diff", path: filePath, newText: capDiffText(content), ...(typeof oldContent === "string" && { oldText: capDiffText(oldContent) }) }];
+  // ACP `content` on an update replaces the old array: keep the adapter's own blocks and add the diff.
+  const kept = Array.isArray(update.content) ? (update.content as Record<string, unknown>[]) : [];
+  return [...kept, { type: "diff", path: filePath, newText: capDiffText(content), ...(typeof oldContent === "string" && { oldText: capDiffText(oldContent) }) }];
 }
 
 /**
