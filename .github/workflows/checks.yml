@@ -79,11 +79,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          # Paths where macOS behavior differs: tmux, launch, scripts, e2e.
-          SENSITIVE='tmux|launch|^scripts/|^test/e2e/|^tests/|^\.github/workflows/checks\.yml$'
+          # Paths where macOS behavior differs: tmux, launch, proxy (fd forwarding), scripts, e2e.
+          SENSITIVE='tmux|launch|proxy|^scripts/|^test/e2e/|^tests/|^\.github/workflows/checks\.yml$'
           run=true
           if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name') &&
-             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename'); then
+             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty'); then
             if grep -qx ci-macos <<<"$labels"; then echo "macOS runs: ci-macos label"
             elif grep -Eq "$SENSITIVE" <<<"$files"; then echo "macOS runs: macOS-sensitive path"
             else run=false; echo "macOS skipped: runs post-merge on main. Add ci-macos and re-run this job to run it here."
@@ -95,9 +95,10 @@ jobs:
 
   macos:
     name: Test (macos)
-    # Not a required check: it is skipped on most PRs.
+    # Not a required check: it is skipped on most PRs. A failed or timed-out
+    # gate runs it (fail closed); only an explicit run=false skips it.
     needs: macos-gate
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.macos-gate.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.macos-gate.result != 'success' || needs.macos-gate.outputs.run == 'true') }}
     # Fork and Dependabot code stays off the self-hosted Mac minis (PRs by head
     # repo, actor and author, so re-runs hold too). No merge queue here.
     # Killswitch: repo variable AOE_MINI_DISABLED=true sends every run to macos-latest.
