@@ -55,6 +55,29 @@ export interface Monitor {
   description?: string | null;
 }
 
+export type RateLimitStatus = "allowed" | "warning" | "rejected";
+export type OverageStatus = "allowed" | "rejected";
+
+/**
+ * One quota window's state. A `rejected` window with a future `resets_at` (RFC 3339) and no
+ * `overage: "allowed"` parks the turn until the latest reset; any other report drops the window.
+ * Windows are kept apart by `window` (at most 64 characters).
+ */
+export interface RateLimit {
+  status: RateLimitStatus;
+  resets_at?: string | null;
+  window?: string | null;
+  overage?: OverageStatus | null;
+}
+
+export type TurnErrorKind = "rate_limit" | "billing" | "auth_required" | "overloaded" | "server_error" | "other";
+
+/** Why the current turn is about to fail: send it before the `session/prompt` error response it explains. */
+export interface TurnError {
+  kind: TurnErrorKind;
+  message?: string | null;
+}
+
 /** A primitive a proxy claims in its hello's `handles`: core then skips its own parsing of that data. */
 export type Primitive =
   | "parent_tool_call"
@@ -81,6 +104,9 @@ export interface AoePrimitives {
   workflow_run?: WorkflowRun;
   wakeup?: Wakeup;
   monitor?: Monitor;
+  /** Schema v4. Read on any update kind, also on an `ephemeral: true` frame. */
+  rate_limit?: RateLimit;
+  turn_error?: TurnError;
 }
 
 /** A frame the proxy emits itself, as a `session/update`. */

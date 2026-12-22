@@ -156,7 +156,7 @@ describe("claude-proxy", () => {
     expect(first.result._meta.aoe.proxy).toEqual({
       plugin_id: "agent-of-empires.claude",
       protocol_version: 2,
-      primitive_schema_version: 3,
+      primitive_schema_version: 4,
       handles: [],
     });
   });

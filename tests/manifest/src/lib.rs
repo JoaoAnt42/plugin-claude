@@ -74,7 +74,7 @@ mod tests {
         assert_eq!(acp.aliases, ["claude-code"]);
         assert_eq!(acp.failure_policy, AcpFailurePolicy::NeutralBoot);
         assert_eq!(acp.proxy.protocol_version, 2);
-        assert_eq!(acp.proxy.primitive_schema_version, 3);
+        assert_eq!(acp.proxy.primitive_schema_version, 4);
         assert!(manifest
             .capabilities
             .iter()
