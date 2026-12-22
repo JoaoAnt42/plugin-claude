@@ -286,7 +286,10 @@ export class Proxy {
           // Not a complete frame, but core's line reader still delivers it, so it is
           // stripped too. Emit nothing after it.
           const tail = parse(rest);
-          const out = tail ? this.vet(rest, tail) : this.vetBatch(rest);
+          let out = tail ? this.vet(rest, tail) : this.vetBatch(rest);
+          if (out && tail && !("method" in tail) && !this.promptResponse(tail)) {
+            out = null;
+          }
           if (out && !this.failure) {
             this.writeToWorker(out);
           }
@@ -448,6 +451,19 @@ export class Proxy {
     return true;
   }
 
+  /** Runs the prompt-error interpreters when `value` answers a pending session/prompt with an error. False after failing the run. */
+  private promptResponse(value: Record<string, unknown>): boolean {
+    const key = idKey(value.id);
+    const sessionId = key ? this.pendingPrompts.get(key) : undefined;
+    if (key && sessionId !== undefined) {
+      this.pendingPrompts.delete(key);
+      if (isObject(value.error)) {
+        return this.interpretPromptError({ sessionId, error: value.error });
+      }
+    }
+    return true;
+  }
+
   private agentLine(line: Buffer): void {
     const value = parse(line);
     let out = line;
@@ -476,12 +492,8 @@ export class Proxy {
         if (key && this.pendingInitialize.delete(key) && isObject(value.result) && !("error" in value)) {
           out = injectHello(line, this.opts.pluginId, this.opts.handles);
         }
-        const sessionId = key ? this.pendingPrompts.get(key) : undefined;
-        if (key && sessionId !== undefined) {
-          this.pendingPrompts.delete(key);
-          if (isObject(value.error) && !this.interpretPromptError({ sessionId, error: value.error })) {
-            return;
-          }
+        if (!this.promptResponse(value)) {
+          return;
         }
       }
     }
