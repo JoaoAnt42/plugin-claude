@@ -148,6 +148,21 @@ describe("claude tool-call interpreter", () => {
       expect(e.update.content).toEqual([text, { type: "diff", path: "/f", newText: "x" }]);
     });
 
+    it("keeps content an earlier frame supplied when the Write update omits it", () => {
+      const fresh = createClaudeToolCalls();
+      const text = { type: "content", content: { type: "text", text: "wrote it" } };
+      fresh(toolCall({ title: "Write", content: [text] }));
+      const out = fresh(diffOf({ type: "create", filePath: "/f", content: "x" }));
+      expect(out).toHaveLength(1);
+      expect(out[0].update.content).toEqual([text, { type: "diff", path: "/f", newText: "x" }]);
+    });
+
+    it("emits nothing when an earlier frame already supplied a diff", () => {
+      const fresh = createClaudeToolCalls();
+      fresh(toolUpdate({ content: [{ type: "diff", path: "/f", newText: "x" }] }));
+      expect(fresh(diffOf({ type: "create", filePath: "/f", content: "x" }))).toEqual([]);
+    });
+
     it("emits nothing when the frame has a diff block already", () => {
       const content = [{ type: "diff", path: "/f", newText: "x" }];
       expect(interpret(diffOf({ type: "create", filePath: "/f", content: "x" }, { content }))).toEqual([]);

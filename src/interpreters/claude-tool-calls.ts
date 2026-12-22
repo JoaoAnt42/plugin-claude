@@ -25,6 +25,9 @@ const MAX_DIFF_TEXT_BYTES = 16 * 1024;
 /** The `tool_call` fields core maps, copied so the emission changes nothing about the tool. */
 const BODY_KEYS = ["sessionUpdate", "toolCallId", "title", "kind", "status", "rawInput", "content", "locations", "rawOutput"] as const;
 
+/** Tools whose content is remembered, bounded. */
+const HELD_TOOLS = 512;
+
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
 /** Core's `cap_diff_text`: cut on a UTF-8 character boundary and mark the cut. */
@@ -87,7 +90,7 @@ function toolCallPrimitives(update: Record<string, unknown>, claude: Record<stri
 }
 
 /** A diff for a Write: only when the frame has none of its own, as core's `write_diff_from_meta` fallback. */
-function writeDiff(update: Record<string, unknown>, claude: Record<string, unknown> | null): Record<string, unknown>[] | null {
+function writeDiff(retained: unknown[], claude: Record<string, unknown> | null): Record<string, unknown>[] | null {
   const response = claude && isObject(claude.toolResponse) ? claude.toolResponse : null;
   if (!response || (response.type !== "create" && response.type !== "update")) {
     return null;
@@ -96,12 +99,11 @@ function writeDiff(update: Record<string, unknown>, claude: Record<string, unkno
   if (typeof filePath !== "string" || typeof content !== "string") {
     return null;
   }
-  if (Array.isArray(update.content) && update.content.some((block) => isObject(block) && block.type === "diff")) {
+  if (retained.some((block) => isObject(block) && block.type === "diff")) {
     return null;
   }
   // ACP `content` on an update replaces the old array: keep the adapter's own blocks and add the diff.
-  const kept = Array.isArray(update.content) ? (update.content as Record<string, unknown>[]) : [];
-  return [...kept, { type: "diff", path: filePath, newText: capDiffText(content), ...(typeof oldContent === "string" && { oldText: capDiffText(oldContent) }) }];
+  return [...(retained as Record<string, unknown>[]), { type: "diff", path: filePath, newText: capDiffText(content), ...(typeof oldContent === "string" && { oldText: capDiffText(oldContent) }) }];
 }
 
 /**
@@ -109,6 +111,8 @@ function writeDiff(update: Record<string, unknown>, claude: Record<string, unkno
  * replay of old tool calls and emit nothing (core drops them too).
  */
 export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
+  // The content each tool holds so far: an update without `content` leaves it unchanged, and ours replaces it.
+  const held = new Map<string, unknown[]>();
   return (frame: Frame): Emission[] => {
     const { value } = frame;
     loadWindow?.onAgentFrame(value);
@@ -123,6 +127,14 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
     const toolCallId = text(update.toolCallId);
     if (!toolCallId) {
       return [];
+    }
+    const key = `${sessionId}:${toolCallId}`;
+    if (Array.isArray(update.content)) {
+      held.delete(key);
+      held.set(key, update.content);
+      if (held.size > HELD_TOOLS) {
+        held.delete(held.keys().next().value as string);
+      }
     }
     const meta = isObject(update._meta) ? update._meta : null;
     const claude = meta && isObject(meta.claudeCode) ? meta.claudeCode : null;
@@ -141,7 +153,7 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
       return [{ sessionId, update: body, aoe }];
     }
     if (update.sessionUpdate === "tool_call_update") {
-      const content = writeDiff(update, claude);
+      const content = writeDiff(held.get(key) ?? [], claude);
       return content ? [{ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId, content }, aoe: {} }] : [];
     }
     return [];
