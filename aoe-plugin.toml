@@ -69,6 +69,9 @@ platforms = ["linux", "macos"]
 tool = "claude"
 display_name = "Claude Code"
 command = "claude"
+# Required with session.integration. The plugin writes no provider report, so this range only
+# says which reported Claude versions would be accepted; pane rules decide status today.
+provider_versions = [">=1.0.0"]
 
 [agent_integrations.launch]
 oneshot_flag = "-p"

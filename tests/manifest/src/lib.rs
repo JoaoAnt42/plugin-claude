@@ -209,6 +209,7 @@ mod tests {
             .as_ref()
             .expect("claude needs a detection table");
         assert!(detection.mode.reads_pane());
+        assert_eq!(claude.provider_versions, [">=1.0.0"]);
         let rules = detection.pane.as_deref().unwrap_or_default();
         assert!(!rules.is_empty() && rules.len() <= 32, "1 to 32 pane rules");
         assert!(manifest
