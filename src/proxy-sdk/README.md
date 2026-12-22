@@ -9,8 +9,8 @@ const proxy = createProxy({
   pluginId: "claude",
   command: "claude-agent-acp",
   // The primitives the interpreters emit, sent as the hello's `handles` (default none).
-  // Core drops the connection on an unclaimed primitive. `monitor` needs `background_task`.
-  handles: ["parent_tool_call"],
+  // Core drops the connection on an unclaimed primitive (leases and turn_error ride on `ephemeral`). `monitor` needs `background_task`.
+  handles: ["parent_tool_call", "ephemeral"],
   interpreters: [
     // Sync and pure. Runs on agent-to-client frames only; emissions are queued
     // after the source frame, in registration order.
