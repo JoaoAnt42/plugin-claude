@@ -1,5 +1,5 @@
 // Fixtures from core's agent_profiles.rs, tool_output.rs and plan.rs tests. Verbatim JSON where core has it, derived shapes are marked.
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createClaudeToolCalls } from "../../src/interpreters/claude-tool-calls";
 import { LoadWindow } from "../../src/interpreters/load-window";
 import type { Emission, Frame } from "../../src/proxy-sdk/index";
@@ -15,7 +15,11 @@ const toolCall = (fields: Record<string, unknown>, sessionId = SESSION) => frame
 const toolUpdate = (fields: Record<string, unknown>) => frame({ sessionUpdate: "tool_call_update", toolCallId: "tc-1", ...fields });
 
 describe("claude tool-call interpreter", () => {
-  const interpret = createClaudeToolCalls();
+  // Fresh per test: the interpreter remembers each tool's content, and every test uses the id tc-1.
+  let interpret = createClaudeToolCalls();
+  beforeEach(() => {
+    interpret = createClaudeToolCalls();
+  });
   const only = (f: Frame): Emission => {
     const out = interpret(f);
     expect(out).toHaveLength(1);
