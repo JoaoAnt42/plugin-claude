@@ -53,6 +53,17 @@ describe("turn_error interpreter", () => {
     expect(turnErrorOf(err("Please sign in", undefined, -32000))).toBeNull();
   });
 
+  it("ignores errorKind values that name inherited object properties", () => {
+    for (const errorKind of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const direct = err("boom", { errorKind });
+      const flat = err(`boom: {"errorKind":"${errorKind}"}`);
+      for (const error of [direct, flat]) {
+        expect(turnErrorOf(error), errorKind).toBeNull();
+        expect(createTurnError()({ sessionId: "s1", error }), errorKind).toEqual([]);
+      }
+    }
+  });
+
   it("emits an ephemeral frame for the prompt's session", () => {
     const out = createTurnError()({ sessionId: "s1", error: err("You've hit your limit", { errorKind: "rate_limit" }) });
     expect(out).toHaveLength(1);
