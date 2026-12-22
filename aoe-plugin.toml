@@ -195,7 +195,7 @@ regex = '\(\s*(?:\d+\s*[hms]\s+)*\d+\s*[hms]\s*·?\s*↓\s*\d+(?:\.\d+)?[kmg]?\s
 
 [[agent_integrations.detection.pane]]
 status = "running"
-regex = '(?m)^\s*[·✢✳✶✻✽*●]\s+\p{Lu}\S*(?:…|\s+\S*…)'
+regex = '(?m)^\s*[·✢✳✶✻✽*●]\s+\p{Lu}[^\n…]{0,80}…'
 
 [[agent_integrations.detection.pane]]
 status = "running"

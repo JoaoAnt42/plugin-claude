@@ -85,14 +85,13 @@ describe("claude pane detection", () => {
       "running-interrupt-hint.txt": "running",
       "running-token-counter.txt": "running",
       "running-spinner-label-with-counter.txt": "running", // matches the token-counter rule
-      "running-spinner-two-words.txt": "running", // matches only the spinner rule: no counter, no interrupt hint
+      // The next two match only the spinner rule: no token counter, no interrupt hint.
+      "running-spinner-two-words.txt": "running",
+      "running-spinner-multiword-label.txt": "running",
       "running-background-wait.txt": "running",
       "idle-completed-turn.txt": "idle",
       "idle-interrupt-banner.txt": "idle",
       "idle-empty-prompt.txt": "idle",
-      // Known gap, same as core: a spinner label of three or more words is read only through its token
-      // counter (core's labelled_spinner rule), so with neither the counter nor the interrupt hint it reads idle.
-      "idle-spinner-long-label-no-counter.txt": "idle",
     };
     const actual = Object.fromEntries(Object.keys(expected).map((name) => [name, verdict(name)]));
     expect(actual).toEqual(expected);
