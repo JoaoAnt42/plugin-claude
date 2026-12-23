@@ -11,13 +11,16 @@ describe("teardownSandbox", () => {
 
   function sandbox(stop: Stop) {
     home = makeThrowawayHome();
-    const run = (): SpawnSyncReturns<string> => ({ pid: 1, output: [], stdout: "", stderr: "", signal: null, status: 0, ...stop });
+    const run = (args: string[]): SpawnSyncReturns<string> => {
+      expect(args).toEqual(["serve", "--stop"]);
+      return { pid: 1, output: [], stdout: "", stderr: "", signal: null, status: 0, ...stop };
+    };
     return { home, run };
   }
 
   it.each<[string, Stop, string]>([
-    ["exits non-zero", { status: 1, stderr: "Error: Cannot verify the daemon" }, ""],
-    ["is killed", { status: null, signal: "SIGTERM" }, ""],
+    ["exits non-zero", { status: 1, stderr: "Error: Cannot verify the daemon" }, "Cannot verify the daemon"],
+    ["is killed", { status: null, signal: "SIGTERM" }, "exited null"],
     ["cannot spawn", { status: null, stdout: undefined, stderr: undefined, error: new Error("spawnSync aoe ENOENT") }, "spawnSync aoe ENOENT"],
   ])("throws and keeps HOME when the stop %s", (_, stop, cause) => {
     const box = sandbox(stop);
