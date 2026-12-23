@@ -154,15 +154,9 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
     const settingsFile = path.join(box.home, ".claude-x/settings.json");
     const hooks = () =>
       Object.entries(readJson<Settings>(settingsFile).hooks).flatMap(([event, groups]) =>
-        groups.flatMap((group) =>
-          group.hooks.map(({ command }) => {
-            if (!command.includes("aoe-hooks")) return `${event}: ${command}`;
-            const identityOnly = command.includes("__extract-session-id") && !command.includes("$D/status");
-            return `${event}: aoe ${identityOnly ? "identity" : "status"}`;
-          }),
-        ),
+        groups.flatMap((group) => group.hooks.map(({ command }) => `${event}: ${command}`)),
       );
-    expect(hooks()).toContain("Stop: aoe status");
+    expect(hooks()).toContainEqual(expect.stringMatching(/^Stop: .*aoe-hooks/));
 
     const config = path.join(box.home, ".config/agent-of-empires/config.toml");
     const text = fs
@@ -173,7 +167,10 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
     fs.writeFileSync(config, text);
     await launch(box);
 
-    expect(hooks().sort()).toEqual(["SessionStart: aoe identity", "Stop: echo user-stop", "UserPromptSubmit: aoe identity"]);
+    const identity =
+      `sh -c '[ -n "$AOE_INSTANCE_ID" ] || exit 0; [ -n "$AOE_HOOK_BIN" ] || exit 0; [ -x "$AOE_HOOK_BIN" ] || exit 0; ` +
+      `"$AOE_HOOK_BIN" __extract-session-id --field session-id --agent claude 2>/dev/null; exit 0 # aoe-hooks'`;
+    expect(hooks().sort()).toEqual([`SessionStart: ${identity}`, "Stop: echo user-stop", `UserPromptSubmit: ${identity}`]);
     expect(readJson<Settings>(settingsFile).theme).toBe("dark");
   });
 });
