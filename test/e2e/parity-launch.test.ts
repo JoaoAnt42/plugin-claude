@@ -17,6 +17,7 @@ import path from "node:path";
 import { parse } from "smol-toml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  approveHooks,
   type AoeSandbox,
   cleanupAoe,
   ensureAoe,
@@ -24,6 +25,7 @@ import {
   launch,
   makeSandbox,
   readJson,
+  seedUserSettings,
   type Settings,
   swap,
   teardownSandbox,
@@ -44,9 +46,6 @@ afterAll(() => cleanupAoe());
 interface Manifest {
   agent_integrations: { hooks: { events: { event: string }[] } }[];
 }
-interface HookSettings {
-  hooks: Record<string, { hooks: { command: string }[] }[]>;
-}
 
 describe("claude terminal launch from the plugin declaration", () => {
   let box: AoeSandbox;
@@ -60,9 +59,7 @@ describe("claude terminal launch from the plugin declaration", () => {
 
     // A user hook group and an unrelated key, seeded before the install so that the install
     // must keep them and the snapshot below shows anything the install itself wrote.
-    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-    const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
-    fs.writeFileSync(settingsFile, JSON.stringify(user));
+    seedUserSettings(settingsFile);
     install(box);
 
     // Launch before `aoe hooks approve`: core adds the session but refuses the launch (exit 0), so no stub runs. Assert the
@@ -72,8 +69,7 @@ describe("claude terminal launch from the plugin declaration", () => {
     expect(`${refused.stdout}\n${refused.stderr}`).toMatch(/have not been approved/i);
     settingsBeforeApproval = fs.readFileSync(settingsFile, "utf8");
 
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    approveHooks(box);
     yolo = await launch(box, ["--yolo"]);
   });
 
@@ -118,9 +114,7 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
   beforeAll(async () => {
     box = makeSandbox(aoe);
     const settingsFile = path.join(box.home, ".claude-x/settings.json");
-    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-    const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
-    fs.writeFileSync(settingsFile, JSON.stringify(user));
+    seedUserSettings(settingsFile);
     install(box, (text) =>
       swap(
         swap(
@@ -132,8 +126,7 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
         'file = ".claude-x.json"',
       ),
     );
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    approveHooks(box);
     launched = await launch(box, ["--yolo"]);
   });
 
@@ -160,7 +153,7 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
   it("T44 agent_hooks = false removes the status hooks and keeps the identity and user hooks", async () => {
     const settingsFile = path.join(box.home, ".claude-x/settings.json");
     const hooks = () =>
-      Object.entries(readJson<HookSettings>(settingsFile).hooks).flatMap(([event, groups]) =>
+      Object.entries(readJson<Settings>(settingsFile).hooks).flatMap(([event, groups]) =>
         groups.flatMap((group) =>
           group.hooks.map(({ command }) => {
             if (!command.includes("aoe-hooks")) return `${event}: ${command}`;
@@ -233,8 +226,7 @@ describe("a typed title names the agent session through the declared flag", () =
     fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("[session]\n", "[session]\nname_agent_session = true\n"));
     expect(fs.readFileSync(config, "utf8")).toContain("name_agent_session = true");
     install(box, (text) => swap(text, 'session_name_flag = "--name"', 'session_name_flag = "--x-name"'));
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    approveHooks(box);
     argv = (await launch(box, ["--title", title])).argv;
   });
 

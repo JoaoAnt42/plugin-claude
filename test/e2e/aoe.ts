@@ -232,7 +232,19 @@ export async function launch(box: AoeSandbox, args: string[] = []): Promise<{ pr
 
 export interface Settings {
   theme?: string;
-  hooks: Record<string, unknown>;
+  hooks: Record<string, { hooks: { command: string }[] }[]>;
+}
+
+/** Write a settings file that holds a user's own hook and key, which aoe must keep. */
+export function seedUserSettings(file: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
+  fs.writeFileSync(file, JSON.stringify(user));
+}
+
+export function approveHooks(box: AoeSandbox): void {
+  const approve = box.run(["hooks", "approve"]);
+  expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
 }
 
 export interface Trust {

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  approveHooks,
   type AoeSandbox,
   cleanupAoe,
   ensureAoe,
@@ -43,11 +44,10 @@ describe("a sandboxed launch passes the custom instruction through the declared 
       ].join("\n"),
     );
     install(box, (text) => swap(text, 'instruction_flag = "--append-system-prompt {}"', 'instruction_flag = "--x-append {}"'));
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    approveHooks(box);
 
     const project = fs.realpathSync(fs.mkdtempSync(path.join(box.home, "proj-")));
-    const add = box.run(["add", project, "--tool", "claude", "--terminal-view", "--sandbox-image", "alpine:latest", "--launch"]);
+    const add = box.run(["add", project, "--tool", "claude", "--terminal-view", "--sandbox-image", "alpine:3", "--launch"]);
     const id = /^\s*ID:\s*(\S+)/m.exec(add.stdout)?.[1];
     if (id) container = `aoe-sandbox-${id.slice(0, 8)}`;
     expect(id, `${add.stdout}\n${add.stderr}`).toBeDefined();

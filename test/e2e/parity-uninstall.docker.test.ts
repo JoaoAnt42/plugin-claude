@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  approveHooks,
   type AoeSandbox,
   cleanupAoe,
   ensureAoe,
@@ -11,6 +12,7 @@ import {
   launch,
   makeSandbox,
   readJson,
+  seedUserSettings,
   type Settings,
   swap,
   teardownSandbox,
@@ -26,22 +28,22 @@ describe("`aoe uninstall` cleans up what the plugin declared", () => {
   let box: AoeSandbox;
   let settingsFile = "";
   let daemonStopped = false;
+  let container = "";
 
   beforeAll(async () => {
     box = makeSandbox(aoe);
     settingsFile = path.join(box.home, ".claude-x/settings.json");
-    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-    const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
-    fs.writeFileSync(settingsFile, JSON.stringify(user));
+    seedUserSettings(settingsFile);
     install(box, (text) =>
       swap(text, 'settings_rel_path = ".claude/settings.json"', 'settings_rel_path = ".claude-x/settings.json"'),
     );
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    approveHooks(box);
     await launch(box);
   });
 
   afterAll(() => {
+    // `--rm` covers a finished run; this removes one a timeout left running.
+    if (container) spawnSync("docker", ["rm", "--force", container]);
     if (box) teardownSandbox(box, { skipStop: daemonStopped });
   });
 
@@ -54,10 +56,11 @@ describe("`aoe uninstall` cleans up what the plugin declared", () => {
     const binary = path.join(box.home, "aoe-to-uninstall");
     fs.copyFileSync(aoe, binary);
     const { uid, gid } = os.userInfo();
+    container = `aoe-uninstall-${path.basename(box.home)}`;
     const uninstall = spawnSync(
       "docker",
       [
-        ...["run", "--rm", "--network", "none", "--user", `${uid}:${gid}`],
+        ...["run", "--rm", "--init", "--name", container, "--network", "none", "--user", `${uid}:${gid}`],
         ...["-v", `${box.home}:${box.home}`, "-e", `HOME=${box.home}`],
         ...["ubuntu:24.04", binary, "uninstall", "-y"],
       ],

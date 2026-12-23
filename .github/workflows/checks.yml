@@ -58,8 +58,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:e2e
-      - run: npm run test:e2e:docker
       - run: node scripts/bench-proxy.mjs
+      - run: npm run test:e2e:docker
 
   macos-gate:
     # Decides on Linux whether macOS runs on a PR, so a skip holds no macOS
