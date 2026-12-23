@@ -23,14 +23,14 @@ afterAll(() => cleanupAoe());
 
 describe("a sandboxed launch passes the custom instruction through the declared flag", () => {
   let box: AoeSandbox;
-  let container = "";
+  let shared = "";
   let argv: string[] = [];
   const instruction = "Follow O'Brien's rule.";
 
   beforeAll(async () => {
     box = makeSandbox(aoe);
     // The container sees nothing else of HOME, so the stub and its record get their own mounted dir.
-    const shared = path.join(box.home, "in-container");
+    shared = path.join(box.home, "in-container");
     const stub = installRecordingClaude(shared);
     const volumes = [`${path.join(stub.binDir, "claude")}:/usr/local/bin/claude:ro`, `${shared}:${shared}`];
     fs.appendFileSync(
@@ -48,15 +48,17 @@ describe("a sandboxed launch passes the custom instruction through the declared 
 
     const project = fs.realpathSync(fs.mkdtempSync(path.join(box.home, "proj-")));
     const add = box.run(["add", project, "--tool", "claude", "--terminal-view", "--sandbox-image", "alpine:3", "--launch"]);
-    const id = /^\s*ID:\s*(\S+)/m.exec(add.stdout)?.[1];
-    if (id) container = `aoe-sandbox-${id.slice(0, 8)}`;
-    expect(id, `${add.stdout}\n${add.stderr}`).toBeDefined();
+    expect(add.stdout, `${add.stdout}\n${add.stderr}`).toContain("Added session");
     argv = (await waitForRecord(stub.record)).slice(1);
   });
 
   afterAll(() => {
     try {
-      if (container) execFileSync("docker", ["rm", "--force", "--volumes", container], { timeout: 60_000 });
+      if (shared) {
+        const list = ["ps", "--all", "--quiet", "--filter", `volume=${shared}`];
+        const ids = execFileSync("docker", list, { encoding: "utf8", timeout: 60_000 }).split("\n").filter(Boolean);
+        if (ids.length) execFileSync("docker", ["rm", "--force", "--volumes", ...ids], { timeout: 60_000 });
+      }
     } finally {
       if (box) teardownSandbox(box);
     }
