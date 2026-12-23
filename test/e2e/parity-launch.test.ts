@@ -157,7 +157,8 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
         groups.flatMap((group) =>
           group.hooks.map(({ command }) => {
             if (!command.includes("aoe-hooks")) return `${event}: ${command}`;
-            return `${event}: aoe ${command.includes("__extract-session-id") ? "identity" : "status"}`;
+            const identityOnly = command.includes("__extract-session-id") && !command.includes("$D/status");
+            return `${event}: aoe ${identityOnly ? "identity" : "status"}`;
           }),
         ),
       );
