@@ -43,7 +43,10 @@ describe("`aoe uninstall` cleans up what the plugin declared", () => {
 
   afterAll(() => {
     // `--rm` covers a finished run; this removes one a timeout left running.
-    if (container) spawnSync("docker", ["rm", "--force", container]);
+    if (container) {
+      const { error } = spawnSync("docker", ["rm", "--force", container], { timeout: 60_000 });
+      if (error) console.warn(`docker rm ${container}: ${error.message}`);
+    }
     if (box) teardownSandbox(box, { skipStop: daemonStopped });
   });
 

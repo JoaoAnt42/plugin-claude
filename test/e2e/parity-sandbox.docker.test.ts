@@ -56,7 +56,7 @@ describe("a sandboxed launch passes the custom instruction through the declared 
 
   afterAll(() => {
     try {
-      if (container) execFileSync("docker", ["rm", "--force", "--volumes", container]);
+      if (container) execFileSync("docker", ["rm", "--force", "--volumes", container], { timeout: 60_000 });
     } finally {
       if (box) teardownSandbox(box);
     }
