@@ -4,7 +4,7 @@
 //   tool_call, claudeCode.parentToolUseId     -> parent_tool_call
 //   tool_call, claudeCode.toolName memory_recall -> memory_recall
 //   tool_call, ExitPlanMode with rawInput.plan -> plan_proposal
-//   tool_call, titled Skill or Workflow        -> tool_presentation (label only: v3 has no role)
+//   tool_call, titled Skill or Workflow        -> tool_presentation (label only, no role)
 //   tool_call_update, toolResponse create/update -> a standard `diff` content block
 //
 // The three primitives core reads on a `tool_call` body only are emitted as ONE
@@ -81,7 +81,7 @@ function toolCallPrimitives(update: Record<string, unknown>, claude: Record<stri
   if ((title === "ExitPlanMode" || claude?.toolName === "ExitPlanMode") && isObject(raw) && typeof raw.plan === "string" && raw.plan !== "") {
     aoe.plan_proposal = { markdown: raw.plan };
   }
-  // v3 has no `role`: TodoWrite has nothing but a role to say, so it gets no presentation.
+  // no `role` is set: TodoWrite has nothing but a role to say, so it gets no presentation.
   const lowered = title?.toLowerCase();
   if (title && (lowered === "skill" || lowered === "claude-skill" || lowered === "workflow")) {
     aoe.tool_presentation = { label: title };

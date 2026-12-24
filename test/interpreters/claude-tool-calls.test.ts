@@ -34,7 +34,7 @@ describe("claude tool-call interpreter", () => {
       const e = only(toolCall(fields));
       expect(e.update).toEqual({ sessionUpdate: "tool_call", toolCallId: "tc-1", title: "Read", kind: "read", status: "pending", rawInput: { file_path: "/a" }, content: [], locations: [{ path: "/a" }] });
       expect(e.update).not.toHaveProperty("_meta");
-      expect(expectValid(e)).toMatchObject({ v: 3, parent_tool_call: "tc-parent-7" });
+      expect(expectValid(e)).toMatchObject({ v: 4, parent_tool_call: "tc-parent-7" });
       expect(Object.keys(e.aoe)).toEqual(["parent_tool_call"]);
     });
 
@@ -99,7 +99,7 @@ describe("claude tool-call interpreter", () => {
     });
   });
 
-  describe("special titles (core: special_titles, web only; v3 has no role)", () => {
+  describe("special titles (core: special_titles, web only; no role)", () => {
     it("labels Skill, claude-skill and Workflow", () => {
       for (const title of ["Skill", "claude-skill", "Workflow"]) {
         const e = only(toolCall({ title, kind: "other" }));
