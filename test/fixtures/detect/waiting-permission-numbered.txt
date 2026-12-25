@@ -1,0 +1,6 @@
+● Bash(rm -rf build)
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and do not ask again
+   3. No, and tell Claude what to do differently

@@ -20,11 +20,11 @@ description = "Claude Code integration plugin for Agent of Empires"
 # Capability grants are prompted at install and pinned to the manifest hash.
 # Declare only what the plugin actually uses. `runtime.worker` is required to run
 # any plugin code at all. `acp.agent.provide` lets the `acp` table below put the
-# claude-proxy in front of the Claude adapter. The launch, hooks and trust data
-# need no extra capability. Add more (net, session.read,
+# claude-proxy in front of the Claude adapter. `session.integration` is required by the
+# `detection` table (pane rules). The launch, hooks and trust data need no extra capability. Add more (net, session.read,
 # notifications, ...) as the plugin grows; see the capability table in the plugin
 # API reference.
-capabilities = ["runtime.worker", "acp.agent.provide"]
+capabilities = ["runtime.worker", "acp.agent.provide", "session.integration"]
 
 # Tier 1 worker: the executable the host spawns and supervises, speaking ndjson
 # JSON-RPC over stdio. The entrypoint MUST be plugin-relative so the daemon's
@@ -52,8 +52,8 @@ platforms = ["linux", "macos"]
 
 # Claude tool claim: this entry declares the bundled `claude` terminal tool's launch,
 # reply fallback, hook and trust data (copied from core's offline fallback,
-# assets/agents/claude.toml; sandbox mounts, resume, capture, fork and detection are NOT
-# declared here), and an `acp` table that replaces its built-in ACP agents (`acp.id` must equal the tool
+# assets/agents/claude.toml; sandbox mounts, resume, capture and fork are NOT
+# declared here; pane detection is a 12-rule approximation, see the detection table), and an `acp` table that replaces its built-in ACP agents (`acp.id` must equal the tool
 # name). The adapter, its env and its compat checks stay with the host's bundled
 # claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
 # written by scripts/write-aoe-wrapper.mjs.
@@ -70,6 +70,9 @@ platforms = ["linux", "macos"]
 tool = "claude"
 display_name = "Claude Code"
 command = "claude"
+# Required with session.integration. The plugin writes no provider report, so this range only
+# says which reported Claude versions would be accepted; pane rules decide status today.
+provider_versions = [">=1.0.0"]
 
 [agent_integrations.launch]
 oneshot_flag = "-p"
@@ -146,6 +149,62 @@ status = "idle"
 [[agent_integrations.hooks.events]]
 event = "ElicitationResult"
 status = "running"
+
+# Pane detection: an approximation of core's detect/claude.toml. A plugin gets at most 32 flat rules
+# (first match wins, whole capture, no priorities or regions), so the live-prompt, mode-line and
+# input-box reads, and "stale scrollback does not count", are not expressible. No match reads idle.
+# Order matters: waiting dialogs first, then the interrupt banner (idle), then running signs.
+# Core reads these only for sessions launched through this declaration. Widening: agent-of-empires#7838. Fixtures: test/fixtures/detect.
+[agent_integrations.detection]
+mode = "native_or_pane"
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?is)(?:do you want to|would you like to proceed).{0,600}?\n\s*❯\s*[1-9]\.'
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?is)(?:do you want to|would you like to proceed).{0,600}?\n[ \t]+❯[ \t]*(?:yes|no)\b.{0,600}?esc to cancel'
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?i)enter to select.*to navigate'
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+contains = "yes, i trust this folder"
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+contains = "select login method:"
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?i)\benter to (?:continue|confirm)\b'
+
+[[agent_integrations.detection.pane]]
+status = "idle"
+contains = "what should claude do instead"
+
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?i)(?:esc|ctrl\+c) to interrupt'
+
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '\(\s*(?:\d+\s*[hms]\s+)*\d+\s*[hms]\s*·?\s*↓\s*\d+(?:\.\d+)?[kmg]?\s+tokens'
+
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?m)^\s*[·✢✳✶✻✽*●]\s+\p{Lu}[^\n…]{0,80}…'
+
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?mi)^\s*[·✢✳✶✻✽*●]\s+waiting for .* to finish'
+
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?i)\b[1-9]\d*\s+(?:monitors?|MCP tasks?)\s+still running'
 
 # The client profile the dashboard draws Claude sessions with. A declared profile replaces
 # core's bundled Claude profile as a whole (fields left out take core's generic defaults, not

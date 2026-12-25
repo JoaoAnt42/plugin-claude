@@ -1,0 +1,7 @@
+> run the workflow
+
+✻ Waiting for 1 background agent to finish
+
+╭──────────────────────╮
+│ ❯                    │
+╰──────────────────────╯

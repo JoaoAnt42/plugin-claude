@@ -1,0 +1,7 @@
+● Fetch(https://example.com)
+
+ Do you want to allow this fetch?
+   ❯ Yes
+     No
+
+ Esc to cancel

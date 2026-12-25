@@ -3,6 +3,13 @@
 # status: pending (not implemented yet) or active (asserted by the suite). A case is active
 # exactly when a test in test/e2e is titled with its id; test/e2e/parity-cases.test.ts checks it.
 # owner: 2 launch/hooks/pane detection, 3 capture/session/resume, 4 sandbox.
+#
+# Detection gaps (issue #2). T30 and T31 are active against a 12-rule `detection.pane` approximation
+# (test/e2e/parity-detect.test.ts). A plugin gets at most 32 flat rules (first match wins, whole capture),
+# so these stay pending: T32 (prompt-box geometry), T33, T34 (last-prompt marker, hook_waiting priority):
+# plugin rules have no regions, priorities, input-box or mode-line reads, and core keeps reading the
+# mode line and prompt box for takeover sessions itself. Also not ported: "stale scrollback does not
+# count", the OSC title rules and the hook-age rules. Core issue to widen pane rules: agent-of-empires#7838.
 
 [[case]]
 id = "T2"
@@ -137,12 +144,12 @@ status = "pending"
 [[case]]
 id = "T30"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T31"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T32"

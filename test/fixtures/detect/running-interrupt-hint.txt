@@ -1,0 +1,10 @@
+> refactor the parser
+
+● Reading src/parser.rs
+
+✻ Thinking…
+  esc to interrupt
+
+╭──────────────────────╮
+│ ❯                    │
+╰──────────────────────╯
