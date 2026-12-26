@@ -27,7 +27,6 @@ afterAll(() => cleanupAoe());
 describe("`aoe uninstall` cleans up what the plugin declared", () => {
   let box: AoeSandbox;
   let settingsFile = "";
-  let daemonStopped = false;
   let container = "";
 
   beforeAll(async () => {
@@ -47,14 +46,13 @@ describe("`aoe uninstall` cleans up what the plugin declared", () => {
       const { error } = spawnSync("docker", ["rm", "--force", container], { timeout: 60_000 });
       if (error) console.warn(`docker rm ${container}: ${error.message}`);
     }
-    if (box) teardownSandbox(box, { skipStop: daemonStopped });
+    if (box) teardownSandbox(box);
   });
 
   it("T43 uninstall removes the AoE hooks, the data dir and the run binary, and keeps the user's settings", () => {
     expect(fs.readFileSync(settingsFile, "utf8")).toContain("aoe-hooks");
     const stop = box.run(["serve", "--stop"]);
     expect(stop.status, `${stop.stdout}\n${stop.stderr}`).toBe(0);
-    daemonStopped = true;
 
     const binary = path.join(box.home, "aoe-to-uninstall");
     fs.copyFileSync(aoe, binary);
