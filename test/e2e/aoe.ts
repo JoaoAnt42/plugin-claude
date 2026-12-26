@@ -189,18 +189,18 @@ export function makeSandbox(aoe: string): AoeSandbox {
 }
 
 /**
- * Tear a sandbox down: kill the tmux server on its private socket, stop the daemon (the
- * exit status is checked, so a daemon that will not stop fails the run) and drop the HOME.
+ * Tear a sandbox down: kill the tmux server on its private socket, stop the daemon and drop
+ * the HOME. A daemon that will not stop fails the run and keeps the HOME, its only handle.
  */
-export function teardownSandbox(box: AoeSandbox): void {
-  try {
-    // Fails harmlessly when the stub's exit already ended the last tmux session.
-    spawnSync("tmux", ["-S", path.join(box.home, "tmux.sock"), "kill-server"], { encoding: "utf8" });
-    const stop = box.run(["serve", "--stop"]);
-    if (stop.status !== 0) throw new Error(`aoe serve --stop exited ${stop.status}\n${stop.stdout}\n${stop.stderr}`);
-  } finally {
-    fs.rmSync(box.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+export function teardownSandbox(box: Pick<AoeSandbox, "home" | "run">): void {
+  // Fails harmlessly when the stub's exit already ended the last tmux session.
+  spawnSync("tmux", ["-S", path.join(box.home, "tmux.sock"), "kill-server"], { encoding: "utf8" });
+  const stop = box.run(["serve", "--stop"]);
+  if (stop.status !== 0 && !stop.stderr?.includes("No running daemon found")) {
+    const output = [stop.stdout, stop.stderr, stop.error?.message].filter(Boolean).join("\n");
+    throw new Error(`aoe serve --stop exited ${stop.status}, HOME kept at ${box.home}\n${output}`);
   }
+  fs.rmSync(box.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 /** Wait for the stub's record file and return its lines: `$0`, then the arguments. */

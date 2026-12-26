@@ -6,9 +6,8 @@
 // must also be a short path (socket path limit). The plugin is installed from a
 // staged copy because the host rejects symlinks (node_modules/.bin).
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanAoeEnv, cleanupAoe, ensureAoe, makeThrowawayHome, stageSource } from "./aoe";
+import { cleanAoeEnv, cleanupAoe, ensureAoe, makeThrowawayHome, stageSource, teardownSandbox } from "./aoe";
 
 describe("aoe plugin install --dev", () => {
   let aoe = "";
@@ -30,14 +29,8 @@ describe("aoe plugin install --dev", () => {
 
   afterAll(() => {
     try {
-      if (aoe && home) {
-        // Stop the daemon the install may have started (needs the binary). A daemon that
-        // will not stop fails the run instead of leaking into the next one.
-        const stop = run(["serve", "--stop"]);
-        expect(stop.status, `${stop.stdout}\n${stop.stderr}`).toBe(0);
-      }
+      if (home) teardownSandbox({ home, run });
     } finally {
-      if (home) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       cleanupAoe();
     }
   });
