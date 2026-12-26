@@ -56,14 +56,6 @@ function trailingObjectStart(message: string): number {
   return -1;
 }
 
-function trimProse(prose: string): string {
-  let end = prose.length;
-  while (end > 0 && /[:\s]/.test(prose[end - 1])) {
-    end--;
-  }
-  return prose.slice(0, end);
-}
-
 /** The prose before the JSON object a message ends with, and that object's string `errorKind`. */
 function flattened(message: string): { prose: string; kind: string } | null {
   const at = trailingObjectStart(message);
@@ -79,7 +71,7 @@ function flattened(message: string): { prose: string; kind: string } | null {
   if (!isObject(data) || typeof data.errorKind !== "string") {
     return null;
   }
-  return { prose: trimProse(message.slice(0, at)), kind: data.errorKind };
+  return { prose: message.slice(0, at).replace(/(?<![:\s])[:\s]+$/, ""), kind: data.errorKind };
 }
 
 /** The turn error a `session/prompt` error names, or null for a plain error. */
