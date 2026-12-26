@@ -240,7 +240,10 @@ mod tests {
             .collect();
         assert_eq!(
             matches,
-            ["native binary failed to launch", "exists but failed to launch"]
+            [
+                "native binary failed to launch",
+                "exists but failed to launch"
+            ]
         );
         // A declared profile replaces core's Claude profile, so its presentation fields must be kept.
         assert_eq!(profile.parent_meta_namespaces, ["claudeCode"]);
@@ -265,6 +268,97 @@ mod tests {
             "proxy command must not contain `..`"
         );
         assert_eq!(command, ".aoe-build/node/bin/claude-proxy");
+    }
+
+    /// Read `assets/agents/claude.toml` from the pinned core checkout cargo fetched for `aoe-plugin-api`.
+    fn pinned_fallback() -> String {
+        let rev = pin_value("rev");
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".cargo")))
+            .expect("CARGO_HOME or HOME must be set");
+        let checkouts = cargo_home.join("git/checkouts");
+        for repo in std::fs::read_dir(&checkouts).expect("cargo git checkouts dir must exist") {
+            let repo = repo.unwrap().path();
+            if !repo
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("agent-of-empires-")
+            {
+                continue;
+            }
+            for dir in std::fs::read_dir(&repo).unwrap() {
+                let dir = dir.unwrap().path();
+                let short = dir.file_name().unwrap().to_string_lossy().into_owned();
+                if rev.starts_with(&short) {
+                    return std::fs::read_to_string(dir.join("assets/agents/claude.toml"))
+                        .expect("pinned core must ship assets/agents/claude.toml");
+                }
+            }
+        }
+        panic!("no cargo checkout of agent-of-empires at {rev} under {checkouts:?}");
+    }
+
+    /// Remove the dotted `path` (for example `launch.resume_command`) from `table`.
+    fn remove_path(table: &mut toml::Table, path: &str) -> bool {
+        match path.split_once('.') {
+            Some((head, rest)) => table
+                .get_mut(head)
+                .and_then(toml::Value::as_table_mut)
+                .is_some_and(|inner| remove_path(inner, rest)),
+            None => table.remove(path).is_some(),
+        }
+    }
+
+    /// The plugin's `claude` entry must equal core's offline fallback at the pin, except the
+    /// listed fields. While the plugin claims the tool, its values replace the fallback.
+    #[test]
+    fn claude_entry_matches_pinned_core_fallback() {
+        // Declared by the plugin only: the ACP takeover and the client profile.
+        const PLUGIN_ONLY: &[&str] = &["acp", "profile"];
+        // Declared by the fallback only: the plugin does not declare them yet
+        // (resume, sandbox mounts; tracked in #3 and #4). Drop an entry when it lands.
+        const FALLBACK_ONLY: &[&str] = &[
+            "launch.resume_command",
+            "launch.managed_argv",
+            "sandbox_mounts",
+            "store",
+        ];
+        let entry = |text: &str| -> toml::Table {
+            let manifest: PluginManifest = toml::from_str(text).expect("manifest must parse");
+            assert_declarations(&manifest, &["claude"]);
+            toml::Value::try_from(&manifest.agent_integrations[0])
+                .expect("entry must serialize")
+                .try_into()
+                .expect("entry must be a table")
+        };
+        let mut plugin = entry(MANIFEST);
+        let mut fallback = entry(&pinned_fallback());
+        for path in PLUGIN_ONLY {
+            assert!(
+                remove_path(&mut plugin, path),
+                "PLUGIN_ONLY lists `{path}` but the plugin entry no longer declares it"
+            );
+            assert!(
+                !remove_path(&mut fallback, path),
+                "the pinned fallback now declares `{path}`; drop it from PLUGIN_ONLY"
+            );
+        }
+        for path in FALLBACK_ONLY {
+            assert!(
+                remove_path(&mut fallback, path),
+                "FALLBACK_ONLY lists `{path}` but the pinned fallback no longer declares it"
+            );
+            assert!(
+                !remove_path(&mut plugin, path),
+                "the plugin now declares `{path}`; drop it from FALLBACK_ONLY"
+            );
+        }
+        assert_eq!(
+            plugin, fallback,
+            "plugin claude entry drifted from the pinned core fallback"
+        );
     }
 
     /// A manifest that lacks an expected tool must fail the declaration check.
