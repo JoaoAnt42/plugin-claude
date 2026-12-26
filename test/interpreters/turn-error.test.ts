@@ -37,6 +37,22 @@ describe("turn_error interpreter", () => {
     expect(turnErrorOf(err('{\n  "errorKind": "rate_limit"\n}'))).toEqual({ kind: "rate_limit", message: "" });
   });
 
+  it("finds the trailing object past braces and quotes in the prose and in its strings", () => {
+    const json = JSON.stringify({ detail: 'a "}{" b \\', errorKind: "rate_limit", nested: { list: [{}] } });
+    expect(turnErrorOf(err(`it's {not} "json" { : ${json} \n`))).toEqual({ kind: "rate_limit", message: `it's {not} "json" {` });
+    expect(turnErrorOf(err(`${json} trailing }`))).toBeNull();
+  });
+
+  it.each([
+    ["unfinished nested objects", '{"a":'.repeat(20_000) + "0"],
+    ["unfinished nested objects before a brace", '{"a":'.repeat(20_000) + "0}"],
+    ["a run of spaces", `${" ".repeat(100_000)}x {"errorKind":"rate_limit"}`],
+  ])("reads a 100 KB message with %s in under a second", (_name, message) => {
+    const started = performance.now();
+    turnErrorOf(err(message));
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("reads only the top-level errorKind", () => {
     expect(turnErrorOf(err("x", { cause: { errorKind: "rate_limit" } }))).toBeNull();
     expect(turnErrorOf(err('x {"cause":{"errorKind":"rate_limit"}}'))).toBeNull();
