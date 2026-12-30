@@ -61,7 +61,7 @@ function metadataOnly(update: Record<string, unknown>): boolean {
 /**
  * Side effect: a launch calls `tracker.open`, which starts the tailers that end
  * the task and, except for a Monitor, renews its lease. `now` is the clock, in epoch milliseconds.
- * While `loadWindow` says a session is loading, its frames are a replay of old
+ * While `loadWindow` says a session is loading, its frames and its subagents' are a replay of old
  * tool calls: they emit nothing and open no task (core drops them too). When a prompt
  * opens or ends there, the session's wakeup lease is released through `tracker.send`.
  */
@@ -72,6 +72,19 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   const wakes = new Map<string, Map<string, number>>();
   /** The wakes each unfinished stop call is to cancel. */
   const stopping = new Map<string, string[]>();
+  /** Each subagent session's parent session. */
+  const parents = new Map<string, string>();
+
+  /** The session Claude writes the transcript of: a subagent's own session has none. */
+  const rootOf = (sessionId: string): string => {
+    const seen = new Set<string>();
+    let root = sessionId;
+    for (let parent = parents.get(root); parent !== undefined && !seen.has(parent); parent = parents.get(root)) {
+      seen.add(root);
+      root = parent;
+    }
+    return root;
+  };
 
   /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
@@ -117,10 +130,18 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     }
     const sessionId = text(value.params.sessionId);
     const update = value.params.update;
-    if (!sessionId || !isObject(update) || loadWindow?.isLoading(sessionId)) {
+    if (!sessionId || !isObject(update)) {
       return [];
     }
     const kind = update.sessionUpdate;
+    const child = kind === "subagent_update" ? text(update.sessionId) : kind === "subagent_spawned" ? text(update.subagentSessionId) : null;
+    if (child) {
+      remember(parents, child, sessionId);
+    }
+    const rootSessionId = rootOf(sessionId);
+    if (loadWindow?.isLoading(rootSessionId)) {
+      return [];
+    }
     if (kind !== "tool_call" && kind !== "tool_call_update") {
       return [];
     }
@@ -207,7 +228,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Shown with the monitor badge, as both are off-turn work that reports back later.
-        const started = tracker.open({ sessionId, taskId, toolCallId, monitor: true });
+        const started = tracker.open({ sessionId, rootSessionId, taskId, toolCallId, monitor: true });
         return started ? [started] : [];
       }
       case "Workflow": {
@@ -218,7 +239,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         }
         const name = text(response.workflowName) ?? "Workflow";
         const transcriptDir = typeof response.transcriptDir === "string" ? response.transcriptDir : "";
-        const started = tracker.open({ sessionId, taskId, toolCallId, workflow: { runId, name, transcriptDir } });
+        const started = tracker.open({ sessionId, rootSessionId, taskId, toolCallId, workflow: { runId, name, transcriptDir } });
         return started ? [started] : [];
       }
       case "Monitor": {
@@ -226,7 +247,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         if (taskId) {
           const { timeoutMs } = response;
           const timed = typeof timeoutMs === "number" && Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMER_MS;
-          tracker.open({ sessionId, taskId, toolCallId, watch: timed ? { timeoutMs } : {} });
+          tracker.open({ sessionId, rootSessionId, taskId, toolCallId, watch: timed ? { timeoutMs } : {} });
         }
         return [];
       }

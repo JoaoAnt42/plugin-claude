@@ -483,6 +483,33 @@ describe("claude lifecycle interpreter", () => {
     ]);
   });
 
+  describe("a subagent's session (its task ends are in the root's transcript)", () => {
+    const spawned = (child: string, parent: string) => frame({ sessionUpdate: "subagent_update", sessionId: child, state: { state: "running" } }, parent);
+    const legacy = (child: string, parent: string) => frame({ sessionUpdate: "subagent_spawned", subagentSessionId: child }, parent);
+    const launch = (sessionId: string) =>
+      frame({ sessionUpdate: "tool_call_update", toolCallId: "toolu_1", _meta: { claudeCode: { toolName: "Bash", toolResponse: { backgroundTaskId: "t-1" } } } }, sessionId);
+
+    it.each([
+      ["a child", "child", [spawned("child", SESSION)]],
+      ["a child announced the legacy way", "child", [legacy("child", SESSION)]],
+      ["a child of a child", "grandchild", [spawned("child", SESSION), spawned("grandchild", "child")]],
+    ])("ends a task of %s on that session", async (_name, sessionId, announced) => {
+      announced.forEach((f) => expect(interpret(f)).toEqual([]));
+      expect(interpret(launch(sessionId))).toHaveLength(1);
+      await settle(100);
+      expect(emitted).toEqual([]);
+
+      files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, notification("t-1", "completed"));
+      files.fire();
+      await settle(100);
+      expect(emitted.map((e) => e.sessionId)).toEqual([sessionId, sessionId]);
+      expect(emitted.map(expectValid)).toMatchObject([
+        { background_task: { id: "t-1", state: "ended", status: "completed" } },
+        { background_task: { id: "toolu_1", state: "ended", status: "completed" } },
+      ]);
+    });
+  });
+
   describe("session/load replay (core: load_replay_drops_monitor_and_wakeup_arms)", () => {
     const loadRequest = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "session/load", params: { sessionId: SESSION, cwd: "/w", mcpServers: [] } });
     const response = (id: number): Frame => {
@@ -496,6 +523,19 @@ describe("claude lifecycle interpreter", () => {
       metadata("old-bash", "Bash", { stdout: "", backgroundTaskId: "bg-old" }),
       metadata("old-wf", "Workflow", { status: "async_launched", taskId: "wf-old", runId: "run-old", workflowName: "w", transcriptDir: "" }),
     ];
+
+    it("treats a subagent's replayed calls like its root's", async () => {
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(tracker, () => NOW, window);
+      window.onClientLine(loadRequest);
+      interpret(frame({ sessionUpdate: "subagent_update", sessionId: "child", state: { state: "running" } }));
+      const old = { sessionUpdate: "tool_call_update", toolCallId: "old", _meta: { claudeCode: { toolName: "Bash", toolResponse: { backgroundTaskId: "bg-old" } } } };
+      expect(interpret(frame(old, "child"))).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+
+      interpret(response(7));
+      expect(interpret(frame({ ...old, toolCallId: "new" }, "child"))).toHaveLength(1);
+    });
 
     it("emits nothing and opens no task inside the window, and emits normally after the response", async () => {
       const window = new LoadWindow();

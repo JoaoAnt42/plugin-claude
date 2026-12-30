@@ -60,8 +60,8 @@ drops its own tailer.
 - `AOE_CLAUDE_INTERPRETERS=1` turns on the Claude interpreters (default off): background
   `Bash` and `Workflow` tasks, `TaskStop`, `ScheduleWakeup` and `Monitor` become
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
-  Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
-  container for a sandbox launch. A Workflow uses only `workflow_run` on the
+  Claude's transcript (the main session's, also for a subagent's task) under
+  `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the container for a sandbox launch. A Workflow uses only `workflow_run` on the
   wire (one task lease and one Background pane row); the tracker keeps its task id
   locally for transcript notifications and `TaskStop`. A wakeup carries a lease until its wake time, plus 30
   minutes while its prompt is still open (renewed past an hour), or until a prompt of

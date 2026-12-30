@@ -14,6 +14,8 @@ export const MAX_OPEN = 128;
 
 export interface TaskLaunch {
   sessionId: string;
+  /** Whose transcript records the end. Differs from `sessionId` for a subagent. */
+  rootSessionId?: string;
   taskId: string;
   /** The launching tool call: its transcript notification must name it, and every emission rides on it. */
   toolCallId: string;
@@ -174,7 +176,7 @@ export class Tracker {
     task.tails.push(
       followTask({
         files: this.opts.files,
-        sessionId: launch.sessionId,
+        sessionId: launch.rootSessionId ?? launch.sessionId,
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
         onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
