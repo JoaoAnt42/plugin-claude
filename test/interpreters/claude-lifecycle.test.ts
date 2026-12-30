@@ -4,7 +4,7 @@ import { createClaudeLifecycle } from "../../src/interpreters/claude-lifecycle";
 import { LoadWindow } from "../../src/interpreters/load-window";
 import { Tracker } from "../../src/interpreters/tracker";
 import type { Emission, Frame } from "../../src/proxy-sdk/index";
-import { FakeFiles, STORE, emissionsOf, expectValid, settle } from "./fakes";
+import { FakeFiles, STORE, emissionsOf, expectValid, notification, settle } from "./fakes";
 
 const SESSION = "sess-1";
 const NOW = Date.parse("2026-12-19T10:00:00Z");
@@ -89,7 +89,7 @@ describe("claude lifecycle interpreter", () => {
       expect(out.map((e) => e.update)).toEqual([CARRIER("tc-1"), CARRIER("tc-1")]);
       expect(out.map(expectValid)).toMatchObject([
         { background_task: { id: "b21uzuute", state: "ended", status: "stopped" } },
-        { background_task: { id: "tc-1", state: "ended" } },
+        { background_task: { id: "tc-1", state: "ended", status: "stopped" } },
       ]);
       // The tracker holds nothing now: a second stop would be an end without a start.
       expect(interpret(metadata("tc-3", "TaskStop", stopped))).toEqual([]);
@@ -381,8 +381,7 @@ describe("claude lifecycle interpreter", () => {
       metadata(toolCallId, "Monitor", { taskId: "b-mon", timeoutMs: TIMEOUT_MS, persistent: false, ...response });
     const stop = (taskId = "b-mon") => emissionsOf(interpret(metadata("s1", "TaskStop", { task_id: taskId, message: `Successfully stopped task: ${taskId}` })));
     const exit = async (status: string, taskId = "b-mon", toolCallId = "m1") => {
-      const content = `<task-notification><task-id>${taskId}</task-id><tool-use-id>${toolCallId}</tool-use-id><status>${status}</status></task-notification>`;
-      files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, `${JSON.stringify({ type: "queue-operation", operation: "enqueue", content })}\n`);
+      files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, notification(taskId, status, undefined, toolCallId));
       files.fire();
       await settle(100);
     };
@@ -410,6 +409,7 @@ describe("claude lifecycle interpreter", () => {
       await settle(10_000);
       expect(interpret(result())).toEqual([]);
       await settle(QUIET_MS);
+      expect(interpret(result())).toEqual([]);
       expect(emitted).toEqual([]);
       await end();
       expect(ends()).toEqual([ended(status)]);
@@ -473,25 +473,14 @@ describe("claude lifecycle interpreter", () => {
   });
 
   it("a Bash launch starts the tailer, which ends the task and its wait from the transcript", async () => {
-    const out: Emission[] = [];
-    const live = new Tracker({ files, emit: (e) => out.push(e) });
-    const interpretLive = createClaudeLifecycle(live, () => NOW);
-    interpretLive(metadata("toolu_1", "Bash", { backgroundTaskId: "t-1" }));
-    files.append(
-      `${STORE}/projects/-enc/${SESSION}.jsonl`,
-      JSON.stringify({
-        type: "queue-operation",
-        operation: "enqueue",
-        content: "<task-notification><task-id>t-1</task-id><tool-use-id>toolu_1</tool-use-id><status>completed</status><summary>done (exit code 0)</summary></task-notification>",
-      }) + "\n",
-    );
+    interpret(metadata("toolu_1", "Bash", { backgroundTaskId: "t-1" }));
+    files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, notification("t-1", "completed", "done (exit code 0)"));
     await settle(100);
-    expect(out.map((e) => e.update)).toEqual([CARRIER("toolu_1"), CARRIER("toolu_1")]);
-    expect(out.map(expectValid)).toMatchObject([
+    expect(emitted.map((e) => e.update)).toEqual([CARRIER("toolu_1"), CARRIER("toolu_1")]);
+    expect(emitted.map(expectValid)).toMatchObject([
       { background_task: { id: "t-1", state: "ended", status: "completed", exit_code: 0 } },
-      { background_task: { id: "toolu_1", state: "ended" } },
+      { background_task: { id: "toolu_1", state: "ended", status: "completed" } },
     ]);
-    live.dispose();
   });
 
   describe("session/load replay (core: load_replay_drops_monitor_and_wakeup_arms)", () => {

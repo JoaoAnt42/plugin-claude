@@ -1,20 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_OPEN, Tracker, TASK_TTL_MS } from "../../src/interpreters/tracker";
 import type { Emission } from "../../src/proxy-sdk/index";
-import { FakeFiles, STORE, expectValid, settle } from "./fakes";
+import { FakeFiles, STORE, expectValid, notification, settle } from "./fakes";
 
 const SESSION = "sess-1";
 const TRANSCRIPT = `${STORE}/projects/-enc/${SESSION}.jsonl`;
 const DIR = `${STORE}/projects/-enc/${SESSION}/subagents/workflows/wf_1`;
-
-const notification = (taskId: string, status: string, summary?: string) =>
-  JSON.stringify({
-    type: "queue-operation",
-    operation: "enqueue",
-    content: `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>${status}</status>\n${
-      summary === undefined ? "" : `<summary>${summary}</summary>\n`
-    }</task-notification>`,
-  }) + "\n";
 
 describe("Tracker", () => {
   let files: FakeFiles;
@@ -67,6 +58,15 @@ describe("Tracker", () => {
     expect(emitted).toEqual([]);
   });
 
+  it("a watch taken over by another tool call ends only on the new one's timeout", async () => {
+    tracker.open({ ...launch, watch: { timeoutMs: 1000 } });
+    tracker.open({ ...launch, toolCallId: "toolu_2", watch: { timeoutMs: 5000 } });
+    await settle(4999);
+    expect(emitted).toEqual([]);
+    await settle(1);
+    expect(emitted.map((e) => e.aoe)).toEqual([{ background_task: { id: "toolu_2", state: "ended", status: "stopped" } }]);
+  });
+
   it("ends a task from its notification, with status and exit code, once", async () => {
     tracker.open(launch);
     await settle();
@@ -110,6 +110,8 @@ describe("Tracker", () => {
     await settle();
     const tailers = files.listeners.size;
     expect(tracker.open({ ...launch, taskId: "extra" })).toBeNull();
+    tracker.open({ ...launch, taskId: "watch", watch: {} });
+    expect(tracker.end(SESSION, "watch", { status: "stopped" })).toEqual([]);
     await settle();
     expect(files.listeners.size).toBe(tailers);
     expect(emitted).toEqual([]);
@@ -243,8 +245,9 @@ describe("Tracker", () => {
       tracker.open(launch);
       files.put(`${STORE}/projects/-enc/other.jsonl`, "");
       tracker.open({ ...launch, sessionId: "other", taskId: "t-9" });
+      tracker.open({ ...launch, taskId: "watch", watch: { timeoutMs: TASK_TTL_MS } });
       await settle();
-      expect(files.listeners.size).toBe(2);
+      expect(files.listeners.size).toBe(3);
       tracker.dispose();
       expect(files.listeners.size).toBe(0);
       expect(vi.getTimerCount()).toBe(0);

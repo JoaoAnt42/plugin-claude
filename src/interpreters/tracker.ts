@@ -75,12 +75,6 @@ export class Tracker {
       task = { launch, progress: launch.workflow ? { label: launch.workflow.name } : null, timer: null, tails: [] };
       this.tasks.set(key, task);
       this.follow(key, task);
-      if (launch.watch?.timeoutMs) {
-        const opened = task;
-        // Claude reports a Monitor's timeout without a status, so only a timer can end it.
-        task.timer = setTimeout(() => this.finish(key, opened, { status: "stopped" }), launch.watch.timeoutMs);
-        task.timer.unref();
-      }
     }
     if (launch.watch) {
       return null;
@@ -102,8 +96,10 @@ export class Tracker {
     if (launch.workflow) {
       return [emission({ workflow_run: { id: launch.workflow.runId, state: "ended" } })];
     }
+    // Core ends a monitor's wait only by the tool call id it rode on.
+    const waitEnd = emission({ background_task: { id: launch.toolCallId, state: "ended", status: outcome.status } });
     if (launch.watch) {
-      return [emission({ background_task: { id: launch.toolCallId, state: "ended", ...(outcome.status && { status: outcome.status }) } })];
+      return [waitEnd];
     }
     const ends = [
       emission({
@@ -115,9 +111,8 @@ export class Tracker {
         },
       }),
     ];
-    // Core ends a monitor's wait only by the tool call id it rode on.
     if (launch.monitor && outcome.status) {
-      ends.push(emission({ background_task: { id: launch.toolCallId, state: "ended", status: outcome.status } }));
+      ends.push(waitEnd);
     }
     return ends;
   }
@@ -185,6 +180,11 @@ export class Tracker {
         onGone: () => !launch.watch && this.finish(key, task, {}),
       }),
     );
+    if (launch.watch?.timeoutMs) {
+      // Claude reports a Monitor's timeout without a status, so only a timer can end it.
+      task.timer = setTimeout(() => this.finish(key, task, { status: "stopped" }), launch.watch.timeoutMs);
+      task.timer.unref();
+    }
     if (launch.workflow) {
       const { name, transcriptDir } = launch.workflow;
       task.tails.push(
