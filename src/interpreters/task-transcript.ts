@@ -118,6 +118,20 @@ export function terminalNotification(line: string, taskId: string, toolCallId: s
   return null;
 }
 
+/** Whether `line` is the result of a foreground subagent that finished, which kills its shells without a notification. */
+export function foregroundAgentFinished(line: string, agentId: string): boolean {
+  if (!line.includes(agentId) || !line.includes('"toolUseResult"')) {
+    return false;
+  }
+  try {
+    const entry: unknown = JSON.parse(line);
+    const result = isObject(entry) && entry.type === "user" ? entry.toolUseResult : null;
+    return isObject(result) && result.agentId === agentId && result.status === "completed";
+  } catch {
+    return false;
+  }
+}
+
 /** A session id is a file name, so a path-like one is refused. */
 export function validSessionId(sessionId: string): boolean {
   return sessionId !== "" && sessionId !== ".." && !/[/\\]/.test(sessionId);
@@ -132,6 +146,8 @@ export interface TaskFollow {
   files: FileSource;
   /** The ACP session id, which is the name of Claude's transcript. */
   sessionId: string;
+  /** The session that launched the task: for a subagent's, its agent id. A resumed one has another id, and runs in the background. */
+  agentId: string;
   taskId: string;
   toolCallId: string;
   onEnd(end: TaskEnd): void;
@@ -161,7 +177,8 @@ export function followTask(opts: TaskFollow): FileTail {
       return path;
     },
     onLine: (line) => {
-      const end = terminalNotification(line.toString("utf8"), opts.taskId, opts.toolCallId);
+      const text = line.toString("utf8");
+      const end = terminalNotification(text, opts.taskId, opts.toolCallId) ?? (foregroundAgentFinished(text, opts.agentId) ? { status: "stopped" as const } : null);
       if (end) {
         opts.onEnd(end);
       }

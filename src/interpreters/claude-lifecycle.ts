@@ -72,19 +72,8 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   const wakes = new Map<string, Map<string, number>>();
   /** The wakes each unfinished stop call is to cancel. */
   const stopping = new Map<string, string[]>();
-  /** Each subagent session's parent session. */
-  const parents = new Map<string, string>();
-
-  /** The session Claude writes the transcript of: a subagent's own session has none. */
-  const rootOf = (sessionId: string): string => {
-    const seen = new Set<string>();
-    let root = sessionId;
-    for (let parent = parents.get(root); parent !== undefined && !seen.has(parent); parent = parents.get(root)) {
-      seen.add(root);
-      root = parent;
-    }
-    return root;
-  };
+  /** The main session of each subagent's session. Claude keeps a transcript under the main one only. */
+  const roots = new Map<string, string>();
 
   /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
@@ -122,6 +111,21 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     };
   }
 
+  /**
+   * Claude kills the shells of a foreground subagent when it ends, and of any subagent when it is cancelled,
+   * and writes no notification for them. A background subagent's shells go on. The main transcript tells
+   * which one ended (see `task-transcript.ts`), but only for a direct child that did not fail.
+   */
+  const subagentEnds = (child: string, { state, stopReason }: Record<string, unknown>, nested: boolean): Emission[] => {
+    if (state !== "idle" && state !== "unknown") {
+      return [];
+    }
+    if (stopReason === "cancelled") {
+      return tracker.endSession(child, { status: "stopped" });
+    }
+    return nested || stopReason !== "end_turn" ? tracker.endSession(child, {}) : [];
+  };
+
   return (frame: Frame): Emission[] => {
     const { value } = frame;
     loadWindow?.onAgentFrame(value);
@@ -134,13 +138,16 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       return [];
     }
     const kind = update.sessionUpdate;
-    const child = kind === "subagent_update" ? text(update.sessionId) : kind === "subagent_spawned" ? text(update.subagentSessionId) : null;
+    const rootSessionId = roots.get(sessionId) ?? sessionId;
+    const child = kind === "subagent_update" ? text(update.sessionId) : null;
     if (child) {
-      remember(parents, child, sessionId);
+      remember(roots, child, rootSessionId);
     }
-    const rootSessionId = rootOf(sessionId);
     if (loadWindow?.isLoading(rootSessionId)) {
       return [];
+    }
+    if (child && isObject(update.state)) {
+      return subagentEnds(child, update.state, rootSessionId !== sessionId);
     }
     if (kind !== "tool_call" && kind !== "tool_call_update") {
       return [];

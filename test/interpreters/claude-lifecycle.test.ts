@@ -485,13 +485,21 @@ describe("claude lifecycle interpreter", () => {
 
   describe("a subagent's session (its task ends are in the root's transcript)", () => {
     const spawned = (child: string, parent: string) => frame({ sessionUpdate: "subagent_update", sessionId: child, state: { state: "running" } }, parent);
-    const legacy = (child: string, parent: string) => frame({ sessionUpdate: "subagent_spawned", subagentSessionId: child }, parent);
-    const launch = (sessionId: string) =>
-      frame({ sessionUpdate: "tool_call_update", toolCallId: "toolu_1", _meta: { claudeCode: { toolName: "Bash", toolResponse: { backgroundTaskId: "t-1" } } } }, sessionId);
+    const launch = (sessionId: string, toolName = "Bash", toolResponse: Record<string, unknown> = { backgroundTaskId: "t-1" }) =>
+      frame({ sessionUpdate: "tool_call_update", toolCallId: "toolu_1", _meta: { claudeCode: { toolName, toolResponse } } }, sessionId);
+    const idle = (child: string, parent: string, stopReason?: string) =>
+      emissionsOf(interpret(frame({ sessionUpdate: "subagent_update", sessionId: child, state: { state: "idle", ...(stopReason && { stopReason }) } }, parent)));
+    const record = async (line: string) => {
+      files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, line);
+      files.fire();
+      await settle(100);
+    };
+    const agentResult = (status: string, agentId = "child") => `${JSON.stringify({ type: "user", toolUseResult: { agentId, status } })}\n`;
+    const taskEnd = { background_task: { id: "t-1", state: "ended", status: "stopped" } };
+    const waitEnd = { background_task: { id: "toolu_1", state: "ended", status: "stopped" } };
 
     it.each([
       ["a child", "child", [spawned("child", SESSION)]],
-      ["a child announced the legacy way", "child", [legacy("child", SESSION)]],
       ["a child of a child", "grandchild", [spawned("child", SESSION), spawned("grandchild", "child")]],
     ])("ends a task of %s on that session", async (_name, sessionId, announced) => {
       announced.forEach((f) => expect(interpret(f)).toEqual([]));
@@ -499,14 +507,52 @@ describe("claude lifecycle interpreter", () => {
       await settle(100);
       expect(emitted).toEqual([]);
 
-      files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, notification("t-1", "completed"));
-      files.fire();
-      await settle(100);
+      await record(notification("t-1", "completed"));
       expect(emitted.map((e) => e.sessionId)).toEqual([sessionId, sessionId]);
       expect(emitted.map(expectValid)).toMatchObject([
         { background_task: { id: "t-1", state: "ended", status: "completed" } },
         { background_task: { id: "toolu_1", state: "ended", status: "completed" } },
       ]);
+    });
+
+    it.each([
+      ["Monitor", { taskId: "t-1" }, { background_task: { id: "toolu_1", state: "ended", status: "completed" } }],
+      ["Workflow", { status: "async_launched", taskId: "t-1", runId: "run-1", transcriptDir: "" }, { workflow_run: { id: "run-1", state: "ended" } }],
+    ])("ends a child's %s on that session", async (toolName, response, ended) => {
+      interpret(spawned("child", SESSION));
+      interpret(launch("child", toolName, response));
+      await record(notification("t-1", "completed"));
+      expect(emitted.map((e) => [e.sessionId, expectValid(e)])).toMatchObject([["child", ended]]);
+    });
+
+    it("ends the shells killed with a cancelled child, and leaves another child's alone", () => {
+      for (const child of ["child", "other"]) {
+        interpret(spawned(child, SESSION));
+        interpret(launch(child));
+      }
+      const out = idle("child", SESSION, "cancelled");
+      expect(out.map((e) => e.sessionId)).toEqual(["child", "child"]);
+      expect(out.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+    });
+
+    it("ends a child's shell when the transcript shows the child ran in the foreground", async () => {
+      interpret(spawned("child", SESSION));
+      interpret(launch("child"));
+      expect(idle("child", SESSION, "end_turn")).toEqual([]);
+      await record(agentResult("async_launched") + agentResult("completed", "other"));
+      expect(emitted).toEqual([]);
+      await record(agentResult("completed"));
+      expect(emitted.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+    });
+
+    it.each([
+      ["a child that failed", "child", SESSION, "error"],
+      ["a child of a child", "grandchild", "child", "end_turn"],
+    ])("releases only the task of %s, whose shell may live on", (_name, sessionId, parent, stopReason) => {
+      interpret(spawned("child", SESSION));
+      interpret(spawned(sessionId, parent));
+      interpret(launch(sessionId));
+      expect(idle(sessionId, parent, stopReason).map(expectValid)).toEqual([expect.objectContaining({ background_task: { id: "t-1", state: "ended" } })]);
     });
   });
 

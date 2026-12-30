@@ -11,7 +11,7 @@ describe("Tracker", () => {
   let files: FakeFiles;
   let emitted: Emission[];
   let tracker: Tracker;
-  const launch = { sessionId: SESSION, taskId: "t-1", toolCallId: "toolu_1" };
+  const launch = { sessionId: SESSION, rootSessionId: SESSION, taskId: "t-1", toolCallId: "toolu_1" };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -255,7 +255,7 @@ describe("Tracker", () => {
     it("dispose clears every timer and watcher, and emits nothing", async () => {
       tracker.open(launch);
       files.put(`${STORE}/projects/-enc/other.jsonl`, "");
-      tracker.open({ ...launch, sessionId: "other", taskId: "t-9" });
+      tracker.open({ ...launch, sessionId: "other", rootSessionId: "other", taskId: "t-9" });
       tracker.open({ ...launch, taskId: "watch", watch: { timeoutMs: TASK_TTL_MS } });
       await settle();
       expect(files.listeners.size).toBe(3);

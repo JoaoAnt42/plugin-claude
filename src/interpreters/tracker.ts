@@ -15,7 +15,7 @@ export const MAX_OPEN = 128;
 export interface TaskLaunch {
   sessionId: string;
   /** Whose transcript records the end. Differs from `sessionId` for a subagent. */
-  rootSessionId?: string;
+  rootSessionId: string;
   taskId: string;
   /** The launching tool call: its transcript notification must name it, and every emission rides on it. */
   toolCallId: string;
@@ -121,6 +121,13 @@ export class Tracker {
     return ends;
   }
 
+  /** The `ended` emissions of every open task of a session, except a watch when the outcome is unknown. */
+  endSession(sessionId: string, outcome: { status?: TaskOutcome }): Emission[] {
+    return [...this.tasks.values()]
+      .filter(({ launch }) => launch.sessionId === sessionId && (outcome.status || !launch.watch))
+      .flatMap(({ launch }) => this.end(sessionId, launch.taskId, outcome));
+  }
+
   /** Calls `run` once after `ms`, unless `cancel`, another call with this key or `dispose` comes first. */
   schedule(key: string, ms: number, run: () => void): void {
     this.cancel(key);
@@ -176,7 +183,8 @@ export class Tracker {
     task.tails.push(
       followTask({
         files: this.opts.files,
-        sessionId: launch.rootSessionId ?? launch.sessionId,
+        sessionId: launch.rootSessionId,
+        agentId: launch.sessionId,
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
         onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
