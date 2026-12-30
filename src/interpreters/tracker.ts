@@ -121,11 +121,32 @@ export class Tracker {
     return ends;
   }
 
-  /** The `ended` emissions of every open task of a session, except a watch when the outcome is unknown. */
-  endSession(sessionId: string, outcome: { status?: TaskOutcome }): Emission[] {
-    return [...this.tasks.values()]
-      .filter(({ launch }) => launch.sessionId === sessionId && (outcome.status || !launch.watch))
-      .flatMap(({ launch }) => this.end(sessionId, launch.taskId, outcome));
+  /** Ends every open task of a session as stopped. */
+  stopSession(sessionId: string): Emission[] {
+    return this.ofSession(sessionId).flatMap(({ launch }) => this.end(sessionId, launch.taskId, { status: "stopped" }));
+  }
+
+  /** Releases the lease of every open task of a session. A Bash is then followed as a watch, so its wait still ends with it. */
+  releaseSession(sessionId: string): Emission[] {
+    return this.ofSession(sessionId).flatMap((task) => {
+      const { launch } = task;
+      if (launch.watch) {
+        return [];
+      }
+      if (launch.workflow) {
+        return this.end(sessionId, launch.taskId, {});
+      }
+      if (task.timer) {
+        clearTimeout(task.timer);
+        task.timer = null;
+      }
+      task.launch = { ...launch, watch: {} };
+      return [{ sessionId, update: carrier(launch.toolCallId), aoe: { background_task: { id: launch.taskId, state: "ended" } } }];
+    });
+  }
+
+  private ofSession(sessionId: string): Open[] {
+    return [...this.tasks.values()].filter(({ launch }) => launch.sessionId === sessionId);
   }
 
   /** Calls `run` once after `ms`, unless `cancel`, another call with this key or `dispose` comes first. */
@@ -190,7 +211,7 @@ export class Tracker {
         onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
         // With no end seen, the status stays unknown. A watch stays open for its timeout or TaskStop.
         onGone: () => {
-          if (launch.watch) {
+          if (task.launch.watch) {
             task.lost = true;
           } else {
             this.finish(key, task, {});

@@ -39,9 +39,9 @@ and core skips its own Claude parsing for each one. The proxy never sends a seco
 adapter `tool_call`: it forwards the frame, adding `_meta.aoe` to it in place when an
 interpreter has a primitive for it, and anchors its own frames after it.
 
-Async `Agent` launches and subagent lifecycle frames are not interpreted by the plugin: the
-proxy adds no `_meta.aoe` for them (a subagent's `tool_call` still gets `parent_tool_call`,
-below). Core tracks child sessions
+Async `Agent` launches and subagent lifecycle frames get no `_meta.aoe` (a subagent's
+`tool_call` still gets `parent_tool_call`, below). The plugin reads `subagent_update` only to
+follow and end the background tasks of that subagent. Core tracks child sessions
 through the ACP subagents RFD (`subagent_update`) and still parses the legacy
 `_meta.claudeCode` async launch itself; its transcript tailer runs only without RFD
 support. The plugin has no output-file tailer, because the v3 `background_task`

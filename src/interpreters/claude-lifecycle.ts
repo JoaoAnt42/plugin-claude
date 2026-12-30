@@ -121,9 +121,9 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       return [];
     }
     if (stopReason === "cancelled") {
-      return tracker.endSession(child, { status: "stopped" });
+      return tracker.stopSession(child);
     }
-    return nested || stopReason !== "end_turn" ? tracker.endSession(child, {}) : [];
+    return nested || stopReason !== "end_turn" ? tracker.releaseSession(child) : [];
   };
 
   return (frame: Frame): Emission[] => {

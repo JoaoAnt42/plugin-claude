@@ -494,7 +494,7 @@ describe("claude lifecycle interpreter", () => {
       files.fire();
       await settle(100);
     };
-    const agentResult = (status: string, agentId = "child") => `${JSON.stringify({ type: "user", toolUseResult: { agentId, status } })}\n`;
+    const agentResult = (status: string, agentId = "child") => `${JSON.stringify({ type: "user", timestamp: new Date().toISOString(), toolUseResult: { agentId, status } })}\n`;
     const taskEnd = { background_task: { id: "t-1", state: "ended", status: "stopped" } };
     const waitEnd = { background_task: { id: "toolu_1", state: "ended", status: "stopped" } };
 
@@ -537,6 +537,8 @@ describe("claude lifecycle interpreter", () => {
 
     it("ends a child's shell when the transcript shows the child ran in the foreground", async () => {
       interpret(spawned("child", SESSION));
+      await record(agentResult("completed"));
+      await settle(1000);
       interpret(launch("child"));
       expect(idle("child", SESSION, "end_turn")).toEqual([]);
       await record(agentResult("async_launched") + agentResult("completed", "other"));
@@ -548,11 +550,17 @@ describe("claude lifecycle interpreter", () => {
     it.each([
       ["a child that failed", "child", SESSION, "error"],
       ["a child of a child", "grandchild", "child", "end_turn"],
-    ])("releases only the task of %s, whose shell may live on", (_name, sessionId, parent, stopReason) => {
+    ])("releases the task of %s, and ends the wait with the shell, which may live on", async (_name, sessionId, parent, stopReason) => {
       interpret(spawned("child", SESSION));
       interpret(spawned(sessionId, parent));
       interpret(launch(sessionId));
-      expect(idle(sessionId, parent, stopReason).map(expectValid)).toEqual([expect.objectContaining({ background_task: { id: "t-1", state: "ended" } })]);
+      await settle(100);
+      expect(idle(sessionId, parent, stopReason).map((e) => e.aoe)).toEqual([{ background_task: { id: "t-1", state: "ended" } }]);
+      expect(idle(sessionId, parent, stopReason)).toEqual([]);
+      await settle(120_000);
+      expect(emitted).toEqual([]);
+      await record(notification("t-1", "completed"));
+      expect(emitted.map((e) => e.aoe)).toEqual([{ background_task: { id: "toolu_1", state: "ended", status: "completed" } }]);
     });
   });
 

@@ -118,14 +118,20 @@ export function terminalNotification(line: string, taskId: string, toolCallId: s
   return null;
 }
 
-/** Whether `line` is the result of a foreground subagent that finished, which kills its shells without a notification. */
-export function foregroundAgentFinished(line: string, agentId: string): boolean {
+/**
+ * Whether `line` is the result of a foreground subagent that finished after `since`, which kills its shells
+ * without a notification. An older result is from a run before the subagent was resumed.
+ */
+export function foregroundAgentFinished(line: string, agentId: string, since: number): boolean {
   if (!line.includes(agentId) || !line.includes('"toolUseResult"')) {
     return false;
   }
   try {
     const entry: unknown = JSON.parse(line);
-    const result = isObject(entry) && entry.type === "user" ? entry.toolUseResult : null;
+    if (!isObject(entry) || entry.type !== "user" || typeof entry.timestamp !== "string" || !(Date.parse(entry.timestamp) >= since)) {
+      return false;
+    }
+    const result = entry.toolUseResult;
     return isObject(result) && result.agentId === agentId && result.status === "completed";
   } catch {
     return false;
@@ -146,7 +152,7 @@ export interface TaskFollow {
   files: FileSource;
   /** The ACP session id, which is the name of Claude's transcript. */
   sessionId: string;
-  /** The session that launched the task: for a subagent's, its agent id. A resumed one has another id, and runs in the background. */
+  /** The session that launched the task: for a subagent's, its agent id. */
   agentId: string;
   taskId: string;
   toolCallId: string;
@@ -164,6 +170,7 @@ export interface TaskFollow {
  * is retried and never ends the task.
  */
 export function followTask(opts: TaskFollow): FileTail {
+  const launchedAt = Date.now();
   const tail = new FileTail({
     files: opts.files,
     lookback: LIVE_LOOKBACK_BYTES,
@@ -178,7 +185,7 @@ export function followTask(opts: TaskFollow): FileTail {
     },
     onLine: (line) => {
       const text = line.toString("utf8");
-      const end = terminalNotification(text, opts.taskId, opts.toolCallId) ?? (foregroundAgentFinished(text, opts.agentId) ? { status: "stopped" as const } : null);
+      const end = terminalNotification(text, opts.taskId, opts.toolCallId) ?? (foregroundAgentFinished(text, opts.agentId, launchedAt) ? { status: "stopped" as const } : null);
       if (end) {
         opts.onEnd(end);
       }
