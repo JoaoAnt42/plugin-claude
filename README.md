@@ -228,6 +228,7 @@ npm test        # vitest (run the build first: the proxy tests spawn .aoe-build/
 Validate the manifest against the pinned core release:
 
 ```bash
+cargo fmt --check --manifest-path tests/manifest/Cargo.toml
 cargo test --locked --manifest-path tests/manifest/Cargo.toml
 ```
 

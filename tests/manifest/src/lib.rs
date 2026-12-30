@@ -200,7 +200,10 @@ mod tests {
             .as_ref()
             .expect("claude needs a companion extension table");
         assert_eq!(extension.config_dir, ".claude");
-        assert_eq!(extension.config_dir_env_var.as_deref(), Some("CLAUDE_CONFIG_DIR"));
+        assert_eq!(
+            extension.config_dir_env_var.as_deref(),
+            Some("CLAUDE_CONFIG_DIR")
+        );
         let files: Vec<(&str, &str)> = extension
             .files
             .iter()
@@ -233,7 +236,9 @@ mod tests {
         );
         // Every source the extension declares ships in the plugin tree.
         for file in &extension.files {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(&file.source);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(&file.source);
             assert!(path.is_file(), "missing extension source {}", file.source);
         }
     }
@@ -390,7 +395,10 @@ mod tests {
         // Bool fields serialize in both entries: the plugin enables native replies while the
         // pinned fallback still leaves them off.
         assert_eq!(plugin.remove("replies"), Some(toml::Value::Boolean(true)));
-        assert_eq!(fallback.remove("replies"), Some(toml::Value::Boolean(false)));
+        assert_eq!(
+            fallback.remove("replies"),
+            Some(toml::Value::Boolean(false))
+        );
         for path in PLUGIN_ONLY {
             assert!(
                 remove_path(&mut plugin, path),
