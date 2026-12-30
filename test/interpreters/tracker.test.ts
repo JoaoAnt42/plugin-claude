@@ -121,6 +121,17 @@ describe("Tracker", () => {
     expect(tracker.open({ ...launch, taskId: "extra" })).not.toBeNull();
   });
 
+  it("a watch whose transcript cannot be found frees its slot, and still ends when stopped", async () => {
+    files.contents.clear();
+    for (let i = 0; i < MAX_OPEN; i += 1) {
+      tracker.open({ ...launch, taskId: `w-${i}`, watch: {} });
+    }
+    expect(tracker.open({ ...launch, taskId: "early" })).toBeNull();
+    await settle();
+    expect(tracker.open({ ...launch, taskId: "late" })).not.toBeNull();
+    expect(tracker.end(SESSION, "w-0", { status: "stopped" }).map((e) => e.aoe)).toEqual([{ background_task: { id: "toolu_1", state: "ended", status: "stopped" } }]);
+  });
+
   it("preserves the two tracking slots of a workflow at MAX_OPEN", () => {
     for (let i = 0; i < MAX_OPEN - 1; i += 1) {
       tracker.open({ ...launch, taskId: `t-${i}` });

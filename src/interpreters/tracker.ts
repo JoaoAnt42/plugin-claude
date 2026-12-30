@@ -28,6 +28,8 @@ interface Open {
   progress: RunProgress | null;
   timer: ReturnType<typeof setTimeout> | null;
   tails: Array<{ stop(): void }>;
+  /** A watch whose transcript cannot be found: nothing is read for it, so it takes no slot. */
+  lost?: boolean;
 }
 
 export interface TrackerOptions {
@@ -145,8 +147,8 @@ export class Tracker {
 
   private load(): number {
     let total = 0;
-    for (const { launch } of this.tasks.values()) {
-      total += units(launch);
+    for (const { launch, lost } of this.tasks.values()) {
+      total += lost ? 0 : units(launch);
     }
     return total;
   }
@@ -177,7 +179,13 @@ export class Tracker {
         toolCallId: launch.toolCallId,
         onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
         // With no end seen, the status stays unknown. A watch stays open for its timeout or TaskStop.
-        onGone: () => !launch.watch && this.finish(key, task, {}),
+        onGone: () => {
+          if (launch.watch) {
+            task.lost = true;
+          } else {
+            this.finish(key, task, {});
+          }
+        },
       }),
     );
     if (launch.watch?.timeoutMs) {
