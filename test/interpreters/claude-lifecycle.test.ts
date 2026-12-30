@@ -81,11 +81,14 @@ describe("claude lifecycle interpreter", () => {
   describe("TaskStop (core: task_stop_ends_the_task)", () => {
     const stopped = { message: "Successfully stopped task: b21uzuute (cargo check)", task_id: "b21uzuute" };
 
-    it("ends an open task as stopped (BackgroundTaskFinished{Stopped})", () => {
+    it("ends an open task as stopped, and its wait by tool call id (BackgroundTaskFinished{Stopped})", () => {
       only(metadata("tc-1", "Bash", { backgroundTaskId: "b21uzuute" }));
-      const e = only(metadata("tc-2", "TaskStop", stopped));
-      expect(e.update).toEqual(CARRIER("tc-1"));
-      expect(expectValid(e)).toMatchObject({ background_task: { id: "b21uzuute", state: "ended", status: "stopped" } });
+      const out = emissionsOf(interpret(metadata("tc-2", "TaskStop", stopped)));
+      expect(out.map((e) => e.update)).toEqual([CARRIER("tc-1"), CARRIER("tc-1")]);
+      expect(out.map(expectValid)).toMatchObject([
+        { background_task: { id: "b21uzuute", state: "ended", status: "stopped" } },
+        { background_task: { id: "tc-1", state: "ended" } },
+      ]);
       // The tracker holds nothing now: a second stop would be an end without a start.
       expect(interpret(metadata("tc-3", "TaskStop", stopped))).toEqual([]);
     });
@@ -381,7 +384,7 @@ describe("claude lifecycle interpreter", () => {
     expect(interpret({ value: response, raw: Buffer.from(JSON.stringify(response)) })).toEqual([]);
   });
 
-  it("a Bash launch starts the tailer, which ends the task from the transcript", async () => {
+  it("a Bash launch starts the tailer, which ends the task and its wait from the transcript", async () => {
     const out: Emission[] = [];
     const live = new Tracker({ files, emit: (e) => out.push(e) });
     const interpretLive = createClaudeLifecycle(live, () => NOW);
@@ -395,8 +398,11 @@ describe("claude lifecycle interpreter", () => {
       }) + "\n",
     );
     await settle(100);
-    expect(out).toHaveLength(1);
-    expect(expectValid(out[0])).toMatchObject({ background_task: { id: "t-1", state: "ended", status: "completed", exit_code: 0 } });
+    expect(out.map((e) => e.update)).toEqual([CARRIER("toolu_1"), CARRIER("toolu_1")]);
+    expect(out.map(expectValid)).toMatchObject([
+      { background_task: { id: "t-1", state: "ended", status: "completed", exit_code: 0 } },
+      { background_task: { id: "toolu_1", state: "ended" } },
+    ]);
     live.dispose();
   });
 
