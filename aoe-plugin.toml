@@ -59,7 +59,9 @@ platforms = ["linux", "macos"]
 # written by scripts/write-aoe-wrapper.mjs.
 # Interim cost: while this plugin claims the terminal tool, new claude sessions get no
 # --resume/--session-id and no conversation id capture. Core 1.32.0 has what those
-# declarations need (core #7641 and #8021); they are not declared yet (tracked in #3).
+# declarations need (core #7641 and #8021), except that restarting a running session that was
+# never prompted still fails once (core #7612). They are not declared yet (tracked in #3).
+# Until then core also refuses `aoe session set-session-id` with an id (core #8381).
 # Sandboxed launches keep the fallback's mounts, but core mounts neither the declared hooks nor
 # the declared trust record over them (core #6160). Existing sandboxed
 # sessions with a bundled resume binding also cannot resume (needs core and #4). Hook
@@ -291,7 +293,7 @@ skill_names = ["skill", "claude-skill"]
 workflow_names = ["Workflow"]
 
 # Card headers by exact tool title (API 74). A non-empty table replaces core's Claude table as a
-# whole, so core 1.32.0's entries are copied here next to `advisor`. Keep them in sync.
+# whole, so this is a copy of core 1.32.0's. Keep them in sync.
 [agent_integrations.profile.tool_presentations.advisor]
 icon = "sparkles"
 label = "Advisor"

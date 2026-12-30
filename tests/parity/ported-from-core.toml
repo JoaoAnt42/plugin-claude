@@ -71,7 +71,7 @@ outcome unconfirmed" (core main text; v1.30.0 printed "Restart finalization is p
 reservation is left on the row, the stored id and transcript
 are unchanged, and the agent was launched with `--resume`.
 """
-blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). `launch.resume` predates API 52, but declaring capture also changes store routing (see the header)."
+blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). `launch.resume` predates API 52."
 missing = "Plugin-declared resume argv (`--resume <id>`), a fake agent that logs its args, a tmux shim that fails the window_linked probe, and direct edits of the stored session row (core fixtures: patch_session, seed_claude_transcript)."
 
 [[test]]
