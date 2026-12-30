@@ -23,6 +23,7 @@ const retitled = (toolCallId: string, rawInput: unknown, title?: string) =>
 describe("claude lifecycle interpreter", () => {
   let files: FakeFiles;
   let tracker: Tracker;
+  let emitted: Emission[];
   let interpret: ReturnType<typeof createClaudeLifecycle>;
   const only = (f: Frame): Emission => {
     const out = emissionsOf(interpret(f));
@@ -35,7 +36,8 @@ describe("claude lifecycle interpreter", () => {
     vi.useFakeTimers();
     files = new FakeFiles();
     files.put(`${STORE}/projects/-enc/${SESSION}.jsonl`, "");
-    tracker = new Tracker({ files, emit: () => undefined });
+    emitted = [];
+    tracker = new Tracker({ files, emit: (e) => emitted.push(e) });
     interpret = createClaudeLifecycle(tracker, () => NOW);
   });
   afterEach(() => {
@@ -372,6 +374,92 @@ describe("claude lifecycle interpreter", () => {
       expect(only(retitled("m2", { command: "sleep 9", description: "wait" })).aoe.monitor).toEqual({ description: "wait" });
       expect(interpret(retitled("m2", { command: "sleep 9", description: "wait" }))).toEqual([]);
     });
+
+    const TIMEOUT_MS = 90_000;
+    const QUIET_MS = 40_000;
+    const result = (response: Record<string, unknown> = {}, toolCallId = "m1") =>
+      metadata(toolCallId, "Monitor", { taskId: "b-mon", timeoutMs: TIMEOUT_MS, persistent: false, ...response });
+    const stop = (taskId = "b-mon") => emissionsOf(interpret(metadata("s1", "TaskStop", { task_id: taskId, message: `Successfully stopped task: ${taskId}` })));
+    const exit = async (status: string, taskId = "b-mon", toolCallId = "m1") => {
+      const content = `<task-notification><task-id>${taskId}</task-id><tool-use-id>${toolCallId}</tool-use-id><status>${status}</status></task-notification>`;
+      files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, `${JSON.stringify({ type: "queue-operation", operation: "enqueue", content })}\n`);
+      files.fire();
+      await settle(100);
+    };
+    const ended = (status: string, toolCallId = "m1") => ({ sessionId: SESSION, update: CARRIER(toolCallId), aoe: { background_task: { id: toolCallId, state: "ended", status } } });
+    const ends = () => {
+      emitted.forEach((e) => expectValid(e));
+      return emitted;
+    };
+
+    it.each([
+      ["a completed exit", "completed", () => exit("completed")],
+      ["a failed exit", "failed", () => exit("failed")],
+      ["TaskStop", "stopped", async () => void emitted.push(...stop())],
+      [
+        "its timeout, counted from the result",
+        "stopped",
+        async () => {
+          await settle(TIMEOUT_MS - QUIET_MS - 1);
+          expect(emitted).toEqual([]);
+          await settle(1);
+        },
+      ],
+    ])("ends a Monitor's wait once, by tool call id, on %s", async (_name, status, end) => {
+      only(retitled("m1", { command: "sleep 9" }, "Monitor"));
+      await settle(10_000);
+      expect(interpret(result())).toEqual([]);
+      await settle(QUIET_MS);
+      expect(emitted).toEqual([]);
+      await end();
+      expect(ends()).toEqual([ended(status)]);
+
+      await exit("failed");
+      expect(stop()).toEqual([]);
+      await settle(TIMEOUT_MS);
+      expect(ends()).toEqual([ended(status)]);
+    });
+
+    it.each([
+      ["0 (persistent)", 0],
+      ["missing", undefined],
+      ["a string", "5000"],
+      ["negative", -1],
+      ["fractional", 1.5],
+      ["too large for a timer", 2 ** 31],
+    ])("sets no timeout when timeoutMs is %s, and still ends on exit and TaskStop", async (_name, timeoutMs) => {
+      interpret(result({ taskId: "b-exit", timeoutMs }, "m-exit"));
+      interpret(result({ taskId: "b-stop", timeoutMs }, "m-stop"));
+      await settle(3_600_000);
+      expect(emitted).toEqual([]);
+      await exit("completed", "b-exit", "m-exit");
+      emitted.push(...stop("b-stop"));
+      expect(ends()).toEqual([ended("completed", "m-exit"), ended("stopped", "m-stop")]);
+    });
+
+    it("does not report a Monitor ended when its transcript is not found, and still ends it on TaskStop or timeout", async () => {
+      files.contents.clear();
+      interpret(result({ taskId: "b-stop" }, "m-stop"));
+      interpret(result({ taskId: "b-time" }, "m-time"));
+      await settle(TIMEOUT_MS - 1);
+      expect(emitted).toEqual([]);
+      emitted.push(...stop("b-stop"));
+      await settle(1);
+      expect(ends()).toEqual([ended("stopped", "m-stop"), ended("stopped", "m-time")]);
+    });
+
+    it("tracks only a result with a usable taskId", async () => {
+      for (const taskId of [undefined, " ", 7]) {
+        expect(interpret(result({ taskId }, "m-bad"))).toEqual([]);
+      }
+      await settle();
+      expect(files.listeners.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+
+      interpret(result());
+      await settle(TIMEOUT_MS);
+      expect(ends()).toEqual([ended("stopped")]);
+    });
   });
 
   it("ignores everything else", () => {
@@ -415,6 +503,7 @@ describe("claude lifecycle interpreter", () => {
     const replayed = () => [
       call("old-wake", "ScheduleWakeup", { delaySeconds: 60, reason: "old" }),
       call("old-mon", "Monitor", { description: "old monitor" }),
+      metadata("old-mon", "Monitor", { taskId: "mon-old", timeoutMs: 300_000, persistent: false }),
       metadata("old-bash", "Bash", { stdout: "", backgroundTaskId: "bg-old" }),
       metadata("old-wf", "Workflow", { status: "async_launched", taskId: "wf-old", runId: "run-old", workflowName: "w", transcriptDir: "" }),
     ];
