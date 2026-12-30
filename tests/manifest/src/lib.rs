@@ -393,9 +393,9 @@ mod tests {
             "extension",
         ];
         // Declared by the fallback only: the plugin does not declare them yet
-        // (resume, sandbox mounts; tracked in #3 and #4). Drop an entry when it lands.
+        // (managed argv, sandbox mounts, store; tracked in #3, #4 and #12).
+        // Drop an entry when it lands. `reply_fallback` is here because native replies refuse it.
         const FALLBACK_ONLY: &[&str] = &[
-            "launch.resume_command",
             "launch.managed_argv",
             "sandbox_mounts",
             "store",
