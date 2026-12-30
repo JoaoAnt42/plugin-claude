@@ -1,6 +1,7 @@
-// Holds the open background tasks and workflow runs of a session. Each launch
-// holds one task lease for `ttl_ms`, renewed every ttl/2 until its task ends as
-// reported by the transcript tailer.
+// Holds the open background tasks, workflow runs and watches of a session, until
+// each ends as reported by the transcript tailer. A task or run holds one task
+// lease for `ttl_ms`, renewed every ttl/2. A watch (a Monitor) holds none and
+// ends on its own timeout too.
 
 import type { AoePrimitives, Emission, RunProgress, TaskOutcome } from "../proxy-sdk/index.js";
 import { followJournal } from "./workflow-journal.js";
@@ -19,6 +20,7 @@ export interface TaskLaunch {
   workflow?: { runId: string; name: string; transcriptDir: string };
   /** Arms the monitor badge on the opening `started` emission (not on renewals). An end with a known status ends it too. */
   monitor?: boolean;
+  watch?: { timeoutMs?: number };
 }
 
 interface Open {
@@ -35,7 +37,7 @@ export interface TrackerOptions {
   ttlMs?: number;
 }
 
-/** A task costs one tracking slot, and its workflow journal costs another (one wire lease either way). */
+/** A task costs one tracking slot, and its workflow journal costs another (one wire lease either way, none for a watch). */
 const units = (launch: TaskLaunch) => (launch.workflow ? 2 : 1);
 
 const keyOf = (sessionId: string, taskId: string) => `${sessionId}\0${taskId}`;
@@ -57,6 +59,7 @@ export class Tracker {
    * emission for the caller to emit. Tailers start as a side effect. Opening a
    * task that is open already renews it; a new launch under the same task id
    * takes it over. Null when the tracker holds `MAX_OPEN` already: the launch is ignored.
+   * Also null for a watch: it has no lease to renew, and its timeout counts from the first open.
    */
   open(launch: TaskLaunch): Emission | null {
     const key = keyOf(launch.sessionId, launch.taskId);
@@ -72,6 +75,15 @@ export class Tracker {
       task = { launch, progress: launch.workflow ? { label: launch.workflow.name } : null, timer: null, tails: [] };
       this.tasks.set(key, task);
       this.follow(key, task);
+      if (launch.watch?.timeoutMs) {
+        const opened = task;
+        // Claude reports a Monitor's timeout without a status, so only a timer can end it.
+        task.timer = setTimeout(() => this.finish(key, opened, { status: "stopped" }), launch.watch.timeoutMs);
+        task.timer.unref();
+      }
+    }
+    if (launch.watch) {
+      return null;
     }
     this.arm(key, task);
     return this.started(task, launch.monitor);
@@ -89,6 +101,9 @@ export class Tracker {
     const emission = (aoe: AoePrimitives): Emission => ({ sessionId, update: carrier(launch.toolCallId), aoe });
     if (launch.workflow) {
       return [emission({ workflow_run: { id: launch.workflow.runId, state: "ended" } })];
+    }
+    if (launch.watch) {
+      return [emission({ background_task: { id: launch.toolCallId, state: "ended", ...(outcome.status && { status: outcome.status }) } })];
     }
     const ends = [
       emission({
@@ -165,10 +180,9 @@ export class Tracker {
         sessionId: launch.sessionId,
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
-        // A tailer that a takeover stopped may still report once: only the current launch can end the task.
-        onEnd: (outcome: TaskEnd) => this.tasks.get(key) === task && this.end(launch.sessionId, launch.taskId, outcome).forEach((e) => this.send(e)),
-        // With no end seen, the status stays unknown.
-        onGone: () => this.tasks.get(key) === task && this.end(launch.sessionId, launch.taskId, {}).forEach((e) => this.send(e)),
+        onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
+        // With no end seen, the status stays unknown. A watch stays open for its timeout or TaskStop.
+        onGone: () => !launch.watch && this.finish(key, task, {}),
       }),
     );
     if (launch.workflow) {
@@ -186,6 +200,13 @@ export class Tracker {
           },
         }),
       );
+    }
+  }
+
+  /** A timer or tailer that a takeover stopped may still report once: only the current launch can end the task. */
+  private finish(key: string, task: Open, outcome: { status?: TaskOutcome; exitCode?: number }): void {
+    if (this.tasks.get(key) === task) {
+      this.end(task.launch.sessionId, task.launch.taskId, outcome).forEach((e) => this.send(e));
     }
   }
 
