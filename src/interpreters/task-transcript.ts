@@ -156,8 +156,8 @@ export interface TaskFollow {
   agentId: string;
   taskId: string;
   toolCallId: string;
-  /** No earlier run of the subagent can have left a result, so one written before this call counts. */
-  firstRun?: boolean;
+  /** A foreground result of the subagent from before this belongs to an earlier run. Now when unset. */
+  runStartedAt?: number;
   onEnd(end: TaskEnd): void;
   /** Tracking was given up: the transcript cannot be found, so the end will never be seen. */
   onGone(): void;
@@ -172,7 +172,7 @@ export interface TaskFollow {
  * is retried and never ends the task.
  */
 export function followTask(opts: TaskFollow): FileTail {
-  const since = opts.firstRun ? 0 : Date.now();
+  const since = opts.runStartedAt ?? Date.now();
   const tail = new FileTail({
     files: opts.files,
     lookback: LIVE_LOOKBACK_BYTES,

@@ -121,18 +121,35 @@ describe("Tracker", () => {
     expect(tracker.open({ ...launch, taskId: "extra" })).not.toBeNull();
   });
 
-  it("keeps a released task released on a duplicate launch, and drops the oldest one when full", async () => {
+  it("keeps a released task released on a duplicate launch, and drops the oldest ones only to fit a new one", async () => {
     for (let i = 0; i < MAX_OPEN; i += 1) {
-      tracker.open({ ...launch, sessionId: i < 2 ? "child" : SESSION, taskId: `t-${i}` });
+      tracker.open({ ...launch, sessionId: i === 0 ? "child" : SESSION, taskId: `t-${i}` });
     }
-    expect(tracker.releaseSession("child")).toHaveLength(2);
+    const workflow = { ...launch, taskId: "wf", workflow: { runId: "wf_1", name: "w", transcriptDir: DIR } };
+    expect(tracker.releaseSession("child")).toHaveLength(1);
     expect(tracker.open({ ...launch, sessionId: "child", taskId: "t-0" })).toBeNull();
     await settle(TASK_TTL_MS);
     expect(emitted.filter((e) => e.sessionId === "child")).toEqual([]);
 
+    expect(tracker.open(workflow)).toBeNull();
     expect(tracker.open({ ...launch, taskId: "extra" })).not.toBeNull();
     expect(tracker.end("child", "t-0", { status: "stopped" })).toEqual([]);
-    expect(tracker.end("child", "t-1", { status: "stopped" })).toHaveLength(1);
+
+    expect(tracker.releaseSession(SESSION)).toHaveLength(MAX_OPEN);
+    expect(tracker.open(workflow)).not.toBeNull();
+    expect(["t-1", "t-2", "t-3"].map((id) => tracker.end(SESSION, id, { status: "stopped" }).length)).toEqual([0, 0, 1]);
+  });
+
+  it("a released task whose transcript cannot be found keeps no slot and still ends when stopped", async () => {
+    files.contents.clear();
+    tracker.open(launch);
+    tracker.releaseSession(SESSION);
+    await settle();
+    for (let i = 0; i < MAX_OPEN; i += 1) {
+      expect(tracker.open({ ...launch, taskId: `n-${i}` })).not.toBeNull();
+    }
+    expect(tracker.open({ ...launch, taskId: "extra" })).toBeNull();
+    expect(tracker.end(SESSION, "t-1", { status: "stopped" })).toHaveLength(1);
   });
 
   it("a watch whose transcript cannot be found frees its slot, and still ends when stopped", async () => {

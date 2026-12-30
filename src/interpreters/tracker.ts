@@ -23,8 +23,8 @@ export interface TaskLaunch {
   /** Arms the monitor badge on the opening `started` emission (not on renewals). An end with a known status ends it too. */
   monitor?: boolean;
   watch?: { timeoutMs?: number };
-  /** The launching subagent is in its first run, so any foreground result of it is from this one. */
-  firstRun?: boolean;
+  /** When the launching subagent's current run was announced, in epoch milliseconds. */
+  runStartedAt?: number;
 }
 
 interface Open {
@@ -66,7 +66,8 @@ export class Tracker {
    * Starts holding a task (and its workflow run) open and returns the `started`
    * emission for the caller to emit. Tailers start as a side effect. Opening a
    * task that is open already renews it; a new launch under the same task id
-   * takes it over. Null when the tracker holds `MAX_OPEN` already: the launch is ignored.
+   * takes it over. A full tracker drops its oldest released tasks for
+   * a new launch, or ignores the launch and returns null when they don't free enough slots.
    * Also null for a watch: it has no lease to renew, and its timeout counts from the first open.
    */
   open(launch: TaskLaunch): Emission | null {
@@ -77,12 +78,13 @@ export class Tracker {
       task = undefined;
     }
     if (!task) {
-      while (this.load() + units(launch) > MAX_OPEN) {
-        const oldest = [...this.tasks].find(([, { released, lost }]) => released && !lost);
-        if (!oldest) {
+      const excess = this.load() + units(launch) - MAX_OPEN;
+      if (excess > 0) {
+        const released = [...this.tasks].filter(([, open]) => open.released && !open.lost);
+        if (released.length < excess) {
           return null;
         }
-        this.close(oldest[0]);
+        released.slice(0, excess).forEach(([oldest]) => this.close(oldest));
       }
       task = { launch, progress: launch.workflow ? { label: launch.workflow.name } : null, timer: null, tails: [] };
       this.tasks.set(key, task);
@@ -217,7 +219,7 @@ export class Tracker {
         agentId: launch.sessionId,
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
-        firstRun: launch.firstRun,
+        runStartedAt: launch.runStartedAt,
         onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
         // With no end seen, the status stays unknown. A watch stays open for its timeout or TaskStop.
         onGone: () => {

@@ -496,6 +496,9 @@ describe("claude lifecycle interpreter", () => {
     };
     const agentResult = (status: string, agentId = "child") => `${JSON.stringify({ type: "user", timestamp: new Date().toISOString(), toolUseResult: { agentId, status } })}\n`;
     const taskEnd = { background_task: { id: "t-1", state: "ended", status: "stopped" } };
+    beforeEach(() => {
+      interpret = createClaudeLifecycle(tracker);
+    });
     const waitEnd = { background_task: { id: "toolu_1", state: "ended", status: "stopped" } };
 
     it.each([
@@ -535,20 +538,23 @@ describe("claude lifecycle interpreter", () => {
       expect(out.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
     });
 
-    it("ends a child's shell when the child's first run finished before its launch was read", async () => {
+    it("ends a child's shell when the child finished before its launch was read, also around a permission request", async () => {
+      const waiting = frame({ sessionUpdate: "subagent_update", sessionId: "child", state: { state: "requires_action" } });
       interpret(spawned("child", SESSION));
+      await settle(1000);
       await record(agentResult("completed"));
       await settle(1000);
-      interpret(launch("child"));
+      [waiting, spawned("child", SESSION), launch("child")].forEach((f) => interpret(f));
       await settle(100);
       expect(emitted.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
     });
 
     it("ends a resumed child's shell on a new foreground result, not on one of an earlier run", async () => {
       interpret(spawned("child", SESSION));
-      idle("child", SESSION, "end_turn");
-      interpret(spawned("child", SESSION));
       await record(agentResult("completed"));
+      idle("child", SESSION, "end_turn");
+      await settle(1000);
+      interpret(spawned("child", SESSION));
       await settle(1000);
       interpret(launch("child"));
       expect(idle("child", SESSION, "end_turn")).toEqual([]);
