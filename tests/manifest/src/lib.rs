@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use aoe_plugin_api::agent_integration::{
-        AcpFailurePolicy, AgentHookFormat, AgentHookIdentityField, AgentHookStatus,
+        AcpFailurePolicy, AgentHookFormat, AgentHookIdentityField, AgentHookStatus, AgentToolRole,
         AgentTrustLocation, AgentTrustSandbox, AgentTrustValue, AgentYoloDeclaration,
     };
     use aoe_plugin_api::PluginManifest;
@@ -296,6 +296,30 @@ mod tests {
         // A declared profile replaces core's Claude profile, so its presentation fields must be kept.
         assert_eq!(profile.parent_meta_namespaces, ["claudeCode"]);
         assert!(profile.supports_exit_plan_mode && profile.supports_subagents && profile.todos);
+        // A declared header table replaces core's, so core's titles must be kept.
+        let headers = &profile.tool_presentations;
+        let titles: Vec<&str> = headers.keys().map(String::as_str).collect();
+        assert_eq!(
+            titles,
+            [
+                "CronCreate",
+                "CronDelete",
+                "CronList",
+                "Monitor",
+                "ScheduleWakeup",
+                "SendMessage",
+                "TaskStop",
+                "TodoWrite",
+                "ToolSearch",
+                "Workflow",
+                "advisor"
+            ]
+        );
+        assert_eq!(headers["advisor"].icon.as_deref(), Some("sparkles"));
+        assert_eq!(headers["advisor"].label.as_deref(), Some("Advisor"));
+        assert_eq!(headers["TodoWrite"].role, Some(AgentToolRole::TodoList));
+        assert_eq!(headers["Workflow"].role, Some(AgentToolRole::Workflow));
+        assert_eq!(headers["ScheduleWakeup"].omit_args, ["prompt"]);
     }
 
     /// The built launcher cannot be asserted here; the path must stay plugin-relative.
@@ -374,9 +398,9 @@ mod tests {
             "extension",
         ];
         // Declared by the fallback only: the plugin does not declare them yet
-        // (resume, sandbox mounts; tracked in #3 and #4). Drop an entry when it lands.
+        // (managed argv, sandbox mounts, store; tracked in #3, #4 and #12).
+        // Drop an entry when it lands. `reply_fallback` is here because native replies refuse it.
         const FALLBACK_ONLY: &[&str] = &[
-            "launch.resume_command",
             "launch.managed_argv",
             "sandbox_mounts",
             "store",
