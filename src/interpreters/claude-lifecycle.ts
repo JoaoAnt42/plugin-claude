@@ -122,6 +122,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     if (state !== "idle" && state !== "unknown") {
       return [];
     }
+    runStarts.delete(child);
     if (stopReason === "cancelled") {
       return tracker.stopSession(child);
     }
@@ -149,11 +150,8 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       return [];
     }
     if (child && isObject(update.state)) {
-      const { state } = update.state;
-      if (state === "running" && !runStarts.has(child)) {
+      if (update.state.state === "running" && !runStarts.has(child)) {
         remember(runStarts, child, now());
-      } else if (state === "idle" || state === "unknown") {
-        runStarts.delete(child);
       }
       return subagentEnds(child, update.state, rootSessionId !== sessionId);
     }
@@ -236,6 +234,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     if (!claude || !response) {
       return [];
     }
+    const call = { sessionId, rootSessionId, toolCallId, runStartedAt: runStarts.get(sessionId) };
     switch (claude.toolName) {
       case "Bash": {
         const taskId = text(response.backgroundTaskId);
@@ -243,7 +242,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Shown with the monitor badge, as both are off-turn work that reports back later.
-        const started = tracker.open({ sessionId, rootSessionId, taskId, toolCallId, monitor: true, runStartedAt: runStarts.get(sessionId) });
+        const started = tracker.open({ ...call, taskId, monitor: true });
         return started ? [started] : [];
       }
       case "Workflow": {
@@ -254,7 +253,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         }
         const name = text(response.workflowName) ?? "Workflow";
         const transcriptDir = typeof response.transcriptDir === "string" ? response.transcriptDir : "";
-        const started = tracker.open({ sessionId, rootSessionId, taskId, toolCallId, runStartedAt: runStarts.get(sessionId), workflow: { runId, name, transcriptDir } });
+        const started = tracker.open({ ...call, taskId, workflow: { runId, name, transcriptDir } });
         return started ? [started] : [];
       }
       case "Monitor": {
@@ -262,7 +261,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         if (taskId) {
           const { timeoutMs } = response;
           const timed = typeof timeoutMs === "number" && Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMER_MS;
-          tracker.open({ sessionId, rootSessionId, taskId, toolCallId, runStartedAt: runStarts.get(sessionId), watch: timed ? { timeoutMs } : {} });
+          tracker.open({ ...call, taskId, watch: timed ? { timeoutMs } : {} });
         }
         return [];
       }
