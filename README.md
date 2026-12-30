@@ -85,10 +85,8 @@ drops its own tailer.
   unless the frame has a diff already. A `tool_call_update` with a heartbeat id
   (`<id>-heartbeat-<N>`) is marked `ephemeral`, so core drops it. This covers only adapters
   that send such ids; the `claude-agent-acp` that core bundles no longer sends them. Frames
-  of a session that is loading produce nothing. Still in core: the approval
-  plan that core 1.31.0 reads from `rawInput.plan` (it does not read `plan_proposal` on a
-  request yet) and the compaction text (the adapter already sends a typed `compaction_update`,
-  so no frame is needed).
+  of a session that is loading produce nothing. Still in core: the compaction text (the
+  adapter already sends a typed `compaction_update`, so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.
@@ -121,7 +119,8 @@ drops its own tailer.
 
 `[agent_integrations.profile]` declares the client profile the dashboard draws Claude
 sessions with, including the sign-in steps (`claude auth login` or `ANTHROPIC_API_KEY`),
-the native-binary startup error hints and `use_agent_wording = false`. A declared profile
+the native-binary startup error hints, `use_agent_wording = false` and the startup banner
+that auto-naming drops from a terminal capture. A declared profile
 replaces core's bundled Claude profile as a whole, so every presentation field of core's
 `CLAUDE` profile (`src/acp/agent_profiles.rs`) is copied into it. Keep them in sync.
 
@@ -134,12 +133,10 @@ The manifest claims the bundled `claude` terminal tool and declares its launch,
 hooks, trust data and companion extension.
 
 - Interim cost of claiming the terminal tool: new claude sessions get no
-  `--resume`/`--session-id` and no conversation id capture. Core 1.31.0 accepts those
-  declarations, but with capture it stops routing the Claude config directory, and a session
-  that was never prompted fails its first restart. Both wait for the next core release (core
-  #7641 and #8021; tracked in #3). Sandboxed launches keep the fallback's mounts, but core
-  1.31.0 mounts neither the declared hooks nor the declared trust record over them (core
-  #8471). Existing sandboxed sessions with a bundled resume binding also cannot resume (needs
+  `--resume`/`--session-id` and no conversation id capture. Core 1.32.0 has what those
+  declarations need (core #7641 and #8021); they are not declared yet (tracked in #3).
+  Sandboxed launches keep the fallback's mounts, but core mounts neither the declared hooks
+  nor the declared trust record over them (core #6160). Existing sandboxed sessions with a bundled resume binding also cannot resume (needs
   core and #4). Hook installation also becomes strict under a plugin declaration: a malformed
   `~/.claude/settings.json` now fails the hook install instead of being read as empty (the
   bundled fallback is non-strict). Do not feature or release the plugin before #3 and #4 land.
