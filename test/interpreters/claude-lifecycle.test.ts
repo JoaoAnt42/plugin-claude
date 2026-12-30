@@ -535,7 +535,18 @@ describe("claude lifecycle interpreter", () => {
       expect(out.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
     });
 
-    it("ends a child's shell when the transcript shows the child ran in the foreground", async () => {
+    it("ends a child's shell when the child's first run finished before its launch was read", async () => {
+      interpret(spawned("child", SESSION));
+      await record(agentResult("completed"));
+      await settle(1000);
+      interpret(launch("child"));
+      await settle(100);
+      expect(emitted.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+    });
+
+    it("ends a resumed child's shell on a new foreground result, not on one of an earlier run", async () => {
+      interpret(spawned("child", SESSION));
+      idle("child", SESSION, "end_turn");
       interpret(spawned("child", SESSION));
       await record(agentResult("completed"));
       await settle(1000);

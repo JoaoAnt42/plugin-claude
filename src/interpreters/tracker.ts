@@ -23,6 +23,8 @@ export interface TaskLaunch {
   /** Arms the monitor badge on the opening `started` emission (not on renewals). An end with a known status ends it too. */
   monitor?: boolean;
   watch?: { timeoutMs?: number };
+  /** The launching subagent is in its first run, so any foreground result of it is from this one. */
+  firstRun?: boolean;
 }
 
 interface Open {
@@ -32,6 +34,8 @@ interface Open {
   tails: Array<{ stop(): void }>;
   /** A watch whose transcript cannot be found: nothing is read for it, so it takes no slot. */
   lost?: boolean;
+  /** Its lease is gone, and its end may never be written: the first to go when the tracker is full. */
+  released?: boolean;
 }
 
 export interface TrackerOptions {
@@ -73,14 +77,18 @@ export class Tracker {
       task = undefined;
     }
     if (!task) {
-      if (this.load() + units(launch) > MAX_OPEN) {
-        return null;
+      while (this.load() + units(launch) > MAX_OPEN) {
+        const oldest = [...this.tasks].find(([, { released, lost }]) => released && !lost);
+        if (!oldest) {
+          return null;
+        }
+        this.close(oldest[0]);
       }
       task = { launch, progress: launch.workflow ? { label: launch.workflow.name } : null, timer: null, tails: [] };
       this.tasks.set(key, task);
       this.follow(key, task);
     }
-    if (launch.watch) {
+    if (task.launch.watch) {
       return null;
     }
     this.arm(key, task);
@@ -141,6 +149,7 @@ export class Tracker {
         task.timer = null;
       }
       task.launch = { ...launch, watch: {} };
+      task.released = true;
       return [{ sessionId, update: carrier(launch.toolCallId), aoe: { background_task: { id: launch.taskId, state: "ended" } } }];
     });
   }
@@ -208,6 +217,7 @@ export class Tracker {
         agentId: launch.sessionId,
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
+        firstRun: launch.firstRun,
         onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
         // With no end seen, the status stays unknown. A watch stays open for its timeout or TaskStop.
         onGone: () => {
