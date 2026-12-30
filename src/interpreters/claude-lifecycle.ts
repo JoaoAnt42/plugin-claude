@@ -10,7 +10,8 @@
 // Every emission rides on a `tool_call_update` of the same tool call with no other
 // field: the lifecycle primitives are forbidden with `ephemeral: true`, so the
 // frame reaches the reducer as an empty update. The ends of tasks come from the
-// transcript, see `task-transcript.ts`.
+// transcript, see `task-transcript.ts`. A background Bash that ends with a known
+// status gets a second `ended`, under its tool call id, for its monitor.
 
 import { isObject, LEASE_TTL_MAX_MS } from "../proxy-sdk/envelope.js";
 import type { AoePrimitives, Emission, Frame, Interpreter, LeaseOp } from "../proxy-sdk/index.js";
@@ -223,8 +224,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Only a task this tracker holds open can end: an end needs its start.
-        const ended = tracker.end(sessionId, taskId, { status: "stopped" });
-        return ended ? [ended] : [];
+        return tracker.end(sessionId, taskId, { status: "stopped" });
       }
       default:
         return [];

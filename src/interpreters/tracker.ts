@@ -2,7 +2,7 @@
 // holds one task lease for `ttl_ms`, renewed every ttl/2 until its task ends as
 // reported by the transcript tailer.
 
-import type { Emission, RunProgress, TaskOutcome } from "../proxy-sdk/index.js";
+import type { AoePrimitives, Emission, RunProgress, TaskOutcome } from "../proxy-sdk/index.js";
 import { followJournal } from "./workflow-journal.js";
 import type { FileSource } from "./file-source.js";
 import { followTask, type TaskEnd } from "./task-transcript.js";
@@ -17,7 +17,7 @@ export interface TaskLaunch {
   /** The launching tool call: its transcript notification must name it, and every emission rides on it. */
   toolCallId: string;
   workflow?: { runId: string; name: string; transcriptDir: string };
-  /** Arms the monitor badge on the opening `started` emission (not on renewals). */
+  /** Arms the monitor badge on the opening `started` emission (not on renewals). An end with a known status ends it too. */
   monitor?: boolean;
 }
 
@@ -77,29 +77,34 @@ export class Tracker {
     return this.started(task, launch.monitor);
   }
 
-  /** The `ended` emission of an open task, or null when it is not open (an end needs its start). */
-  end(sessionId: string, taskId: string, outcome: { status?: TaskOutcome; exitCode?: number }): Emission | null {
+  /** The `ended` emissions of an open task, none when it is not open (an end needs its start). */
+  end(sessionId: string, taskId: string, outcome: { status?: TaskOutcome; exitCode?: number }): Emission[] {
     const key = keyOf(sessionId, taskId);
     const task = this.tasks.get(key);
     if (!task) {
-      return null;
+      return [];
     }
     this.close(key);
     const { launch } = task;
-    return {
-      sessionId,
-      update: carrier(launch.toolCallId),
-      aoe: launch.workflow
-        ? { workflow_run: { id: launch.workflow.runId, state: "ended" } }
-        : {
-            background_task: {
-              id: taskId,
-              state: "ended",
-              ...(outcome.status && { status: outcome.status }),
-              ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }),
-            },
-          },
-    };
+    const emission = (aoe: AoePrimitives): Emission => ({ sessionId, update: carrier(launch.toolCallId), aoe });
+    if (launch.workflow) {
+      return [emission({ workflow_run: { id: launch.workflow.runId, state: "ended" } })];
+    }
+    const ends = [
+      emission({
+        background_task: {
+          id: taskId,
+          state: "ended",
+          ...(outcome.status && { status: outcome.status }),
+          ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }),
+        },
+      }),
+    ];
+    // Core ends a monitor's wait only by the tool call id it rode on.
+    if (launch.monitor && outcome.status) {
+      ends.push(emission({ background_task: { id: launch.toolCallId, state: "ended", status: outcome.status } }));
+    }
+    return ends;
   }
 
   /** Calls `run` once after `ms`, unless `cancel`, another call with this key or `dispose` comes first. */
@@ -161,9 +166,9 @@ export class Tracker {
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
         // A tailer that a takeover stopped may still report once: only the current launch can end the task.
-        onEnd: (outcome: TaskEnd) => this.tasks.get(key) === task && this.send(this.end(launch.sessionId, launch.taskId, outcome)),
+        onEnd: (outcome: TaskEnd) => this.tasks.get(key) === task && this.end(launch.sessionId, launch.taskId, outcome).forEach((e) => this.send(e)),
         // With no end seen, the status stays unknown.
-        onGone: () => this.tasks.get(key) === task && this.send(this.end(launch.sessionId, launch.taskId, {})),
+        onGone: () => this.tasks.get(key) === task && this.end(launch.sessionId, launch.taskId, {}).forEach((e) => this.send(e)),
       }),
     );
     if (launch.workflow) {
@@ -214,10 +219,7 @@ export class Tracker {
   }
 
   /** Timers and tailers have no caller to throw to, and an emit after the run ended is ignored. */
-  send(emission: Emission | null): void {
-    if (!emission) {
-      return;
-    }
+  send(emission: Emission): void {
     try {
       this.opts.emit(emission);
     } catch (err) {
