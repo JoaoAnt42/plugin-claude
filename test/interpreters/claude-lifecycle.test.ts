@@ -528,19 +528,26 @@ describe("claude lifecycle interpreter", () => {
       expect(emitted.map((e) => [e.sessionId, expectValid(e)])).toMatchObject([[SESSION, ended]]);
     });
 
-    // Core reads a frame on a child's session as subagent activity, which opens a turn between prompts.
-    it("renews a child's task on the main session", async () => {
+    // Core reads a frame on a child's session as subagent activity, or ignores its primitives.
+    it("opens and renews a child's task, and arms its Monitor, on the main session", async () => {
       interpret(spawned("child", SESSION));
-      expect(emissionsOf(interpret(launch("child")))[0].sessionId).toBe("child");
+      const armed = frame({ sessionUpdate: "tool_call", toolCallId: "mon", title: "Monitor", rawInput: { description: "log" } }, "child");
+      const opened = [...emissionsOf(interpret(armed)), ...emissionsOf(interpret(launch("child")))];
       await settle(30_000);
-      expect(emitted.map((e) => [e.sessionId, expectValid(e)])).toMatchObject([[SESSION, { background_task: { id: "t-1", state: "started" } }]]);
+      const started = { background_task: { id: "t-1", state: "started" } };
+      expect([...opened, ...emitted].map((e) => [e.sessionId, expectValid(e)])).toMatchObject([
+        [SESSION, { monitor: { description: "log" } }],
+        [SESSION, started],
+        [SESSION, started],
+      ]);
     });
 
-    it("ends a child's shell that the main session stops", () => {
+    it("ends a child's shell that its own main session stops", () => {
       interpret(spawned("child", SESSION));
       interpret(launch("child"));
-      const out = emissionsOf(interpret(metadata("stop", "TaskStop", { task_id: "t-1", message: "Successfully stopped task: t-1" })));
-      expect(out.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+      const stop = { sessionUpdate: "tool_call_update", toolCallId: "stop", _meta: { claudeCode: { toolName: "TaskStop", toolResponse: { task_id: "t-1", message: "Successfully stopped task: t-1" } } } };
+      expect(interpret(frame(stop, "unrelated"))).toEqual([]);
+      expect(emissionsOf(interpret(frame(stop))).map(expectValid)).toMatchObject([taskEnd, waitEnd]);
     });
 
     it("ends the shells killed with a cancelled child, and leaves another child's alone", () => {
@@ -587,7 +594,7 @@ describe("claude lifecycle interpreter", () => {
       interpret(spawned(sessionId, parent));
       interpret(launch(sessionId));
       await settle(100);
-      expect(idle(sessionId, parent, stopReason).map((e) => e.aoe)).toEqual([{ background_task: { id: "t-1", state: "ended" } }]);
+      expect(idle(sessionId, parent, stopReason).map((e) => [e.sessionId, e.aoe])).toEqual([[SESSION, { background_task: { id: "t-1", state: "ended" } }]]);
       expect(idle(sessionId, parent, stopReason)).toEqual([]);
       await settle(120_000);
       expect(emitted).toEqual([]);

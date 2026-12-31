@@ -129,7 +129,7 @@ describe("Tracker", () => {
     expect(tracker.releaseSession("child")).toHaveLength(1);
     expect(tracker.open({ ...launch, sessionId: "child", taskId: "t-0" })).toBeNull();
     await settle(TASK_TTL_MS);
-    expect(emitted.filter((e) => e.sessionId === "child")).toEqual([]);
+    expect(emitted.filter((e) => e.aoe.background_task?.id === "t-0")).toEqual([]);
 
     expect(tracker.open(workflow)).toBeNull();
     expect(tracker.open({ ...launch, taskId: "extra" })).not.toBeNull();

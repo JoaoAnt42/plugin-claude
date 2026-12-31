@@ -15,8 +15,8 @@ export const MAX_OPEN = 128;
 export interface TaskLaunch {
   sessionId: string;
   /**
-   * Whose transcript records the end. Differs from `sessionId` for a subagent. Renewals and ends go out on it:
-   * core reads any frame on a subagent's session as activity, which opens a turn between prompts.
+   * Whose transcript records the end. Differs from `sessionId` for a subagent. Every frame goes out on it: on a
+   * subagent's session, core reads a renewal as activity that opens a turn, or ignores the primitives.
    */
   rootSessionId: string;
   taskId: string;
@@ -97,7 +97,7 @@ export class Tracker {
       return null;
     }
     this.arm(key, task);
-    return { ...this.started(task, launch.monitor), sessionId: launch.sessionId };
+    return this.started(task, launch.monitor);
   }
 
   /** The `ended` emissions of an open task, none when it is not open (an end needs its start). */
@@ -134,11 +134,10 @@ export class Tracker {
     return ends;
   }
 
-  /** Ends a task as stopped, also one that another session under the same root started. */
-  stop(sessionId: string, rootSessionId: string, taskId: string): Emission[] {
-    const own = this.tasks.has(keyOf(sessionId, taskId));
-    const other = [...this.tasks.values()].find(({ launch }) => launch.rootSessionId === rootSessionId && launch.taskId === taskId);
-    return this.end(own ? sessionId : (other?.launch.sessionId ?? sessionId), taskId, { status: "stopped" });
+  /** Ends a task as stopped, whichever session under this root started it. */
+  stop(rootSessionId: string, taskId: string): Emission[] {
+    const task = [...this.tasks.values()].find(({ launch }) => launch.rootSessionId === rootSessionId && launch.taskId === taskId);
+    return task ? this.end(task.launch.sessionId, taskId, { status: "stopped" }) : [];
   }
 
   /** Ends every open task of a session as stopped. */

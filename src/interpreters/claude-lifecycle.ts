@@ -209,7 +209,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         const description = typeof raw.description === "string" ? raw.description : null;
         if (description !== null || typeof raw.command === "string") {
           remember(armed, mark, true);
-          return out({ monitor: { description } });
+          return [{ sessionId: rootSessionId, update: carrier(toolCallId), aoe: { monitor: { description } } }];
         }
       }
     }
@@ -272,7 +272,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Only a task this tracker holds open can end: an end needs its start.
-        return tracker.stop(sessionId, rootSessionId, taskId);
+        return tracker.stop(rootSessionId, taskId);
       }
       default:
         return [];
