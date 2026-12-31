@@ -272,7 +272,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Only a task this tracker holds open can end: an end needs its start.
-        return tracker.end(sessionId, taskId, { status: "stopped" });
+        return tracker.stop(sessionId, rootSessionId, taskId);
       }
       default:
         return [];

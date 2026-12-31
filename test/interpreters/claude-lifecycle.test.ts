@@ -504,14 +504,14 @@ describe("claude lifecycle interpreter", () => {
     it.each([
       ["a child", "child", [spawned("child", SESSION)]],
       ["a child of a child", "grandchild", [spawned("child", SESSION), spawned("grandchild", "child")]],
-    ])("ends a task of %s on that session", async (_name, sessionId, announced) => {
+    ])("ends a task of %s on the main session", async (_name, sessionId, announced) => {
       announced.forEach((f) => expect(interpret(f)).toEqual([]));
       expect(interpret(launch(sessionId))).toHaveLength(1);
       await settle(100);
       expect(emitted).toEqual([]);
 
       await record(notification("t-1", "completed"));
-      expect(emitted.map((e) => e.sessionId)).toEqual([sessionId, sessionId]);
+      expect(emitted.map((e) => e.sessionId)).toEqual([SESSION, SESSION]);
       expect(emitted.map(expectValid)).toMatchObject([
         { background_task: { id: "t-1", state: "ended", status: "completed" } },
         { background_task: { id: "toolu_1", state: "ended", status: "completed" } },
@@ -521,11 +521,26 @@ describe("claude lifecycle interpreter", () => {
     it.each([
       ["Monitor", { taskId: "t-1" }, { background_task: { id: "toolu_1", state: "ended", status: "completed" } }],
       ["Workflow", { status: "async_launched", taskId: "t-1", runId: "run-1", transcriptDir: "" }, { workflow_run: { id: "run-1", state: "ended" } }],
-    ])("ends a child's %s on that session", async (toolName, response, ended) => {
+    ])("ends a child's %s on the main session", async (toolName, response, ended) => {
       interpret(spawned("child", SESSION));
       interpret(launch("child", toolName, response));
       await record(notification("t-1", "completed"));
-      expect(emitted.map((e) => [e.sessionId, expectValid(e)])).toMatchObject([["child", ended]]);
+      expect(emitted.map((e) => [e.sessionId, expectValid(e)])).toMatchObject([[SESSION, ended]]);
+    });
+
+    // Core reads a frame on a child's session as subagent activity, which opens a turn between prompts.
+    it("renews a child's task on the main session", async () => {
+      interpret(spawned("child", SESSION));
+      expect(emissionsOf(interpret(launch("child")))[0].sessionId).toBe("child");
+      await settle(30_000);
+      expect(emitted.map((e) => [e.sessionId, expectValid(e)])).toMatchObject([[SESSION, { background_task: { id: "t-1", state: "started" } }]]);
+    });
+
+    it("ends a child's shell that the main session stops", () => {
+      interpret(spawned("child", SESSION));
+      interpret(launch("child"));
+      const out = emissionsOf(interpret(metadata("stop", "TaskStop", { task_id: "t-1", message: "Successfully stopped task: t-1" })));
+      expect(out.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
     });
 
     it("ends the shells killed with a cancelled child, and leaves another child's alone", () => {
@@ -534,7 +549,7 @@ describe("claude lifecycle interpreter", () => {
         interpret(launch(child));
       }
       const out = idle("child", SESSION, "cancelled");
-      expect(out.map((e) => e.sessionId)).toEqual(["child", "child"]);
+      expect(out.map((e) => e.sessionId)).toEqual([SESSION, SESSION]);
       expect(out.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
     });
 

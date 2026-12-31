@@ -14,7 +14,10 @@ export const MAX_OPEN = 128;
 
 export interface TaskLaunch {
   sessionId: string;
-  /** Whose transcript records the end. Differs from `sessionId` for a subagent. */
+  /**
+   * Whose transcript records the end. Differs from `sessionId` for a subagent. Renewals and ends go out on it:
+   * core reads any frame on a subagent's session as activity, which opens a turn between prompts.
+   */
   rootSessionId: string;
   taskId: string;
   /** The launching tool call: its transcript notification must name it, and every emission rides on it. */
@@ -94,7 +97,7 @@ export class Tracker {
       return null;
     }
     this.arm(key, task);
-    return this.started(task, launch.monitor);
+    return { ...this.started(task, launch.monitor), sessionId: launch.sessionId };
   }
 
   /** The `ended` emissions of an open task, none when it is not open (an end needs its start). */
@@ -106,7 +109,7 @@ export class Tracker {
     }
     this.close(key);
     const { launch } = task;
-    const emission = (aoe: AoePrimitives): Emission => ({ sessionId, update: carrier(launch.toolCallId), aoe });
+    const emission = (aoe: AoePrimitives): Emission => ({ sessionId: launch.rootSessionId, update: carrier(launch.toolCallId), aoe });
     if (launch.workflow) {
       return [emission({ workflow_run: { id: launch.workflow.runId, state: "ended" } })];
     }
@@ -131,6 +134,13 @@ export class Tracker {
     return ends;
   }
 
+  /** Ends a task as stopped, also one that another session under the same root started. */
+  stop(sessionId: string, rootSessionId: string, taskId: string): Emission[] {
+    const own = this.tasks.has(keyOf(sessionId, taskId));
+    const other = [...this.tasks.values()].find(({ launch }) => launch.rootSessionId === rootSessionId && launch.taskId === taskId);
+    return this.end(own ? sessionId : (other?.launch.sessionId ?? sessionId), taskId, { status: "stopped" });
+  }
+
   /** Ends every open task of a session as stopped. */
   stopSession(sessionId: string): Emission[] {
     return this.ofSession(sessionId).flatMap(({ launch }) => this.end(sessionId, launch.taskId, { status: "stopped" }));
@@ -152,7 +162,7 @@ export class Tracker {
       }
       task.launch = { ...launch, watch: {} };
       task.released = true;
-      return [{ sessionId, update: carrier(launch.toolCallId), aoe: { background_task: { id: launch.taskId, state: "ended" } } }];
+      return [{ sessionId: launch.rootSessionId, update: carrier(launch.toolCallId), aoe: { background_task: { id: launch.taskId, state: "ended" } } }];
     });
   }
 
@@ -197,7 +207,7 @@ export class Tracker {
   private started(task: Open, monitor = false): Emission {
     const { launch } = task;
     return {
-      sessionId: launch.sessionId,
+      sessionId: launch.rootSessionId,
       update: carrier(launch.toolCallId),
       aoe: {
         // The workflow primitive holds its own task lease. Emitting a background
